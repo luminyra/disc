@@ -2,12 +2,9 @@
 
 ## [Unreleased]
 
-Planned version: v0.1.0.
+## [0.1.0] - 2026-12-09
 
-### Changed
-
-- The Consul backend maps health responses with `coll.Map`.
-- Use `coll` and `fp` internally. The public API and behavior are unchanged.
+Released as `v0.1.0`. The consul module follows as `consul/v0.1.0`.
 
 ### Added
 
