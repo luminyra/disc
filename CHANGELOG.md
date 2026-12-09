@@ -4,7 +4,7 @@
 
 ## [0.1.0] - 2026-12-09
 
-Released as `v0.1.0`. The consul module follows as `consul/v0.1.0`.
+Released as `v0.1.0` and `consul/v0.1.0`.
 
 ### Added
 
