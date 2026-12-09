@@ -1,0 +1,272 @@
+// Package consul implements disc registration and discovery with the Consul agent HTTP API.
+package consul
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"net"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/luminyra/coll"
+	"github.com/luminyra/disc"
+	"github.com/luminyra/resil"
+)
+
+// Config controls access to the local Consul agent.
+type Config struct {
+	// Addr is the agent base URL. The default is http://127.0.0.1:8500.
+	Addr string
+	// Token is an optional ACL token.
+	Token string
+	// Datacenter selects the datacenter for discovery queries.
+	Datacenter string
+	// TTL is the check lifetime. The default is 15 seconds.
+	TTL time.Duration
+	// DeregisterAfter is the duration a critical service may remain registered.
+	// The default is one minute.
+	DeregisterAfter time.Duration
+	// Client sends agent requests, including blocking discovery queries.
+	Client *http.Client
+	// Logger receives transient backend errors.
+	Logger *slog.Logger
+}
+
+// Consul is a registrar and discoverer backed by a Consul agent.
+type Consul struct{ cfg Config }
+
+// New validates cfg without making a request to the agent.
+func New(cfg Config) (*Consul, error) {
+	cfg.Addr = strings.TrimRight(cmp.Or(cfg.Addr, "http://127.0.0.1:8500"), "/")
+	u, err := url.Parse(cfg.Addr)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("consul: invalid agent URL")
+	}
+	cfg.TTL = cmp.Or(cfg.TTL, 15*time.Second)
+	cfg.DeregisterAfter = cmp.Or(cfg.DeregisterAfter, time.Minute)
+	if cfg.TTL/3 <= 0 || cfg.DeregisterAfter <= 0 {
+		return nil, errors.New("consul: invalid health check duration")
+	}
+	cfg.Client = cmp.Or(cfg.Client, http.DefaultClient)
+	cfg.Logger = cmp.Or(cfg.Logger, slog.Default())
+	return &Consul{cfg: cfg}, nil
+}
+
+type check struct {
+	// TTL sets how long the agent waits for the next passing heartbeat.
+	TTL string
+	// DeregisterCriticalServiceAfter sets the time a critical service can remain registered.
+	DeregisterCriticalServiceAfter string
+	// Status sets the initial health state reported to Consul.
+	Status string
+}
+type service struct {
+	// ID identifies the registered instance.
+	ID string
+	// Service names the service in a Consul health response.
+	Service string
+	// Address carries the service host separately from its port.
+	Address string
+	// Name carries the service name when present in an agent payload.
+	Name string `json:",omitempty"`
+	// Port carries the instance's advertised port.
+	Port int
+	// Meta carries the registered instance metadata.
+	Meta map[string]string
+}
+type healthEntry struct {
+	Node    struct{ Address string }
+	Service service
+}
+type registerBody struct {
+	// ID identifies this service instance on the agent.
+	ID string
+	// Name sets the service name used by discovery queries.
+	Name string
+	// Address sets the advertised host.
+	Address string
+	// Port sets the advertised gRPC port.
+	Port int
+	// Meta publishes the instance metadata with the registration.
+	Meta map[string]string
+	// Check configures the TTL health check for this instance.
+	Check check
+}
+
+type statusError int
+
+// Error reports the HTTP status returned by the Consul agent.
+func (s statusError) Error() string { return fmt.Sprintf("consul: agent returned HTTP %d", s) }
+
+func (c *Consul) request(ctx context.Context, method, path string, body []byte, out any) (http.Header, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.cfg.Addr+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.cfg.Token != "" {
+		req.Header.Set("X-Consul-Token", c.cfg.Token)
+	}
+	resp, err := c.cfg.Client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return nil, statusError(resp.StatusCode)
+	}
+	if out != nil {
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			return nil, err
+		}
+	}
+	return resp.Header, nil
+}
+
+// Register installs a passing TTL check and starts renewing it independently
+// of ctx. The returned registration owns the renewal loop.
+func (c *Consul) Register(ctx context.Context, inst disc.Instance) (disc.Registration, error) {
+	host, rawPort, err := net.SplitHostPort(inst.Addr)
+	port, portErr := strconv.ParseUint(rawPort, 10, 16)
+	if err != nil || portErr != nil || host == "" || port == 0 || inst.ID == "" || inst.Service == "" {
+		return nil, errors.New("consul: registration requires an ID, service and host:port")
+	}
+	b := registerBody{ID: inst.ID, Name: inst.Service, Address: host, Port: int(port), Meta: inst.Meta,
+		Check: check{TTL: c.cfg.TTL.String(), DeregisterCriticalServiceAfter: c.cfg.DeregisterAfter.String(), Status: "passing"}}
+	body, _ := json.Marshal(b)
+	if _, err = c.request(ctx, http.MethodPut, "/v1/agent/service/register", body, nil); err != nil {
+		return nil, err
+	}
+	run, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	r := &registration{c: c, id: inst.ID, cancel: cancel, done: make(chan struct{})}
+	go r.renew(run, time.Now())
+	return r, nil
+}
+
+type registration struct {
+	c         *Consul
+	id        string
+	cancel    context.CancelFunc
+	done      chan struct{}
+	mu        sync.Mutex
+	err       error
+	withdraw  sync.Mutex
+	withdrawn bool
+}
+
+func (r *registration) renew(ctx context.Context, last time.Time) {
+	defer close(r.done)
+	tick := time.NewTicker(r.c.cfg.TTL / 3)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		deadline := last.Add(r.c.cfg.TTL)
+		renewCtx, cancel := context.WithDeadline(ctx, deadline)
+		_, err := r.c.request(renewCtx, http.MethodPut, "/v1/agent/check/pass/"+url.PathEscape("service:"+r.id), nil, nil)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil && time.Now().Before(deadline) {
+			last = time.Now()
+			continue
+		}
+		if !time.Now().Before(deadline) {
+			r.mu.Lock()
+			r.err = fmt.Errorf("consul: TTL expired: %w", cmp.Or(err, context.DeadlineExceeded))
+			r.mu.Unlock()
+			return
+		}
+		r.c.cfg.Logger.DebugContext(ctx, "Consul renewal failed", "id", r.id, "err", err)
+	}
+}
+
+// Done closes when the heartbeat loop ends.
+func (r *registration) Done() <-chan struct{} { return r.done }
+
+// Err reports a failure that prevented continued lease renewal.
+func (r *registration) Err() error { r.mu.Lock(); defer r.mu.Unlock(); return r.err }
+
+// Deregister stops heartbeats and removes the service from the agent.
+func (r *registration) Deregister(ctx context.Context) error {
+	r.cancel()
+	r.withdraw.Lock()
+	defer r.withdraw.Unlock()
+	if r.withdrawn {
+		return nil
+	}
+	_, err := r.c.request(ctx, http.MethodPut, "/v1/agent/service/deregister/"+url.PathEscape(r.id), nil, nil)
+	r.withdrawn = err == nil
+	return err
+}
+
+// Watch issues blocking health queries and retains the last good snapshot
+// across transient failures. A regressing Consul index starts a fresh query.
+func (c *Consul) Watch(ctx context.Context, name string, update func([]disc.Instance)) error {
+	if name == "" {
+		return errors.New("consul: service name is required")
+	}
+	var last []disc.Instance
+	first := true
+	var index uint64
+	retry := resil.Retry{MaxDelay: 5 * time.Second}
+	for attempt := 1; ctx.Err() == nil; {
+		q := url.Values{"passing": {"true"}, "index": {strconv.FormatUint(index, 10)}, "wait": {"5m"}}
+		if c.cfg.Datacenter != "" {
+			q.Set("dc", c.cfg.Datacenter)
+		}
+		var entries []healthEntry
+		h, err := c.request(ctx, http.MethodGet, "/v1/health/service/"+url.PathEscape(name)+"?"+q.Encode(), nil, &entries)
+		if err != nil {
+			if status, ok := errors.AsType[statusError](err); ok && (status == 400 || status == 401 || status == 403) {
+				return err
+			}
+			c.cfg.Logger.DebugContext(ctx, "Consul discovery query failed", "service", name, "err", err)
+			select {
+			case <-ctx.Done():
+			case <-time.After(retry.Backoff(attempt)):
+			}
+			attempt++
+			continue
+		}
+		attempt = 1
+		next, _ := strconv.ParseUint(h.Get("X-Consul-Index"), 10, 64)
+		if next < index {
+			index = 0
+		} else {
+			index = max(1, next)
+		}
+		items := coll.Map(entries, func(entry healthEntry) disc.Instance {
+			s := entry.Service
+			return disc.Instance{ID: s.ID, Service: name, Addr: net.JoinHostPort(cmp.Or(s.Address, entry.Node.Address), strconv.Itoa(s.Port)), Meta: s.Meta}
+		})
+		slices.SortFunc(items, func(a, b disc.Instance) int { return strings.Compare(a.ID, b.ID) })
+		if first || !slices.EqualFunc(last, items, func(a, b disc.Instance) bool { return a.ID == b.ID && a.Addr == b.Addr && maps.Equal(a.Meta, b.Meta) }) {
+			// Save an independent snapshot before invoking application code.
+			last = slices.Clone(items)
+			for i := range last {
+				last[i].Meta = maps.Clone(last[i].Meta)
+			}
+			first = false
+			update(items)
+		}
+	}
+	return ctx.Err()
+}
