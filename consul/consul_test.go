@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -106,7 +108,7 @@ func TestWatch(t *testing.T) {
 		}
 		q := r.URL.Query()
 		want := []string{"0", "12", "12", "0", "1"}[n-1]
-		if r.Method != "GET" || r.URL.Path != "/v1/health/service/orders" || q.Get("dc") != "west" || q.Get("passing") != "true" || q.Get("wait") != "5m" || q.Get("index") != want {
+		if r.Method != "GET" || r.URL.Path != "/v1/health/service/orders" || q.Get("dc") != "west" || q.Get("passing") != "true" || q.Get("wait") != "5m0s" || q.Get("index") != want {
 			t.Error(r.URL)
 		}
 		if n == 2 {
@@ -192,4 +194,106 @@ func TestInvalidInputs(t *testing.T) {
 	if _, err := c.Register(ctx, disc.Instance{ID: "one", Service: "orders", Addr: "host:9000"}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
+}
+
+func TestWaitTime(t *testing.T) {
+	for _, tt := range []struct {
+		cfg  Config
+		want time.Duration
+	}{
+		{Config{}, 5 * time.Minute},
+		{Config{WaitTime: time.Minute}, time.Minute},
+		{Config{Client: &http.Client{Timeout: 10 * time.Second}}, 7529 * time.Millisecond},
+		{Config{Client: &http.Client{Timeout: time.Hour}}, 5 * time.Minute},
+		{Config{WaitTime: 30 * time.Second, Client: &http.Client{Timeout: time.Minute}}, 30 * time.Second},
+	} {
+		c, err := New(tt.cfg)
+		if err != nil || c.cfg.WaitTime != tt.want {
+			t.Errorf("%+v: wait = %v, %v", tt.cfg, c.cfg.WaitTime, err)
+			continue
+		}
+		if timeout := c.cfg.Client.Timeout; timeout > 0 && queryTimeout(c.cfg.WaitTime) > timeout {
+			t.Errorf("%+v: a query may take %v", tt.cfg, queryTimeout(c.cfg.WaitTime))
+		}
+	}
+	for _, cfg := range []Config{
+		{WaitTime: -time.Second},
+		{Client: &http.Client{Timeout: 3 * time.Second}},
+		{WaitTime: time.Minute, Client: &http.Client{Timeout: 10 * time.Second}},
+	} {
+		if _, err := New(cfg); err == nil {
+			t.Errorf("%+v: accepted", cfg)
+		}
+	}
+}
+
+// Each blocking query carries the wait time and a deadline just past it,
+// so a half-open connection cannot stall discovery.
+func TestWatchQueryDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		c, _ := New(Config{WaitTime: time.Minute, Client: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			deadline, ok := r.Context().Deadline()
+			if r.URL.Query().Get("wait") != "1m0s" || !ok || time.Until(deadline) != time.Minute+time.Minute/16+queryMargin {
+				t.Error(r.URL, deadline)
+			}
+			<-r.Context().Done() // a connection that never answers
+			cancel()
+			return nil, r.Context().Err()
+		})}})
+		start := time.Now()
+		if err := c.Watch(ctx, "orders", func([]disc.Instance) { t.Error("unexpected update") }); err != context.Canceled {
+			t.Fatal(err)
+		}
+		if elapsed := time.Since(start); elapsed != queryTimeout(time.Minute) {
+			t.Fatal(elapsed)
+		}
+	})
+}
+
+type records struct {
+	slog.Handler
+	mu   sync.Mutex
+	logs []string
+}
+
+func (r *records) Enabled(context.Context, slog.Level) bool { return true }
+func (r *records) Handle(_ context.Context, rec slog.Record) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.logs = append(r.logs, rec.Level.String()+" "+rec.Message)
+	return nil
+}
+
+// Persistent discovery failures surface at Warn, throttled, and the
+// recovery at Info.
+func TestWatchFailureLogging(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var calls int
+		logs := &records{}
+		c, _ := New(Config{Logger: slog.New(logs), Client: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			calls++
+			w := httptest.NewRecorder()
+			if calls <= 12 {
+				w.WriteHeader(500)
+			} else {
+				fmt.Fprint(w, "[]")
+			}
+			return w.Result(), nil
+		})}})
+		_ = c.Watch(ctx, "orders", func([]disc.Instance) { cancel() })
+		var levels []string
+		for _, log := range logs.logs {
+			if log != "DEBUG Consul discovery query failed" {
+				levels = append(levels, log)
+			}
+		}
+		want := []string{"WARN Consul discovery query failed", "WARN Consul discovery query failed", "INFO Consul discovery query recovered"}
+		if !slices.Equal(levels, want) || len(logs.logs) != 13 {
+			t.Fatal(logs.logs)
+		}
+	})
 }

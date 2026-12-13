@@ -37,11 +37,28 @@ type Config struct {
 	// DeregisterAfter is the duration a critical service may remain registered.
 	// The default is one minute.
 	DeregisterAfter time.Duration
+	// WaitTime is how long a blocking discovery query waits for a change.
+	// Each query is given WaitTime, plus the up to WaitTime/16 the agent may
+	// add, plus two seconds to answer. The default is five minutes, shortened
+	// to fit within Client.Timeout when that is set.
+	WaitTime time.Duration
 	// Client sends agent requests, including blocking discovery queries.
 	Client *http.Client
-	// Logger receives transient backend errors.
+	// Logger receives backend errors. Discovery logs the first failed query
+	// and every tenth consecutive one at Warn, the others at Debug, and the
+	// recovery at Info.
 	Logger *slog.Logger
 }
+
+const (
+	defaultWaitTime = 5 * time.Minute
+	// queryMargin is the time a blocking query allows the agent to answer
+	// after the wait and its jitter.
+	queryMargin = 2 * time.Second
+	// warnEvery is how many consecutive failed discovery queries pass
+	// between Warn records.
+	warnEvery = 10
+)
 
 // Consul is a registrar and discoverer backed by a Consul agent.
 type Consul struct{ cfg Config }
@@ -58,7 +75,23 @@ func New(cfg Config) (*Consul, error) {
 	if cfg.TTL/3 <= 0 || cfg.DeregisterAfter <= 0 {
 		return nil, errors.New("consul: invalid health check duration")
 	}
-	cfg.Client = cmp.Or(cfg.Client, http.DefaultClient)
+	client := cmp.Or(cfg.Client, http.DefaultClient)
+	cfg.Client = client
+	switch {
+	case cfg.WaitTime < 0:
+		return nil, errors.New("consul: invalid wait time")
+	case cfg.WaitTime == 0:
+		cfg.WaitTime = defaultWaitTime
+		if client.Timeout > 0 {
+			// Fit wait + wait/16 + margin within the client's timeout.
+			cfg.WaitTime = min(cfg.WaitTime, (client.Timeout-queryMargin)*16/17).Truncate(time.Millisecond)
+			if cfg.WaitTime < time.Second {
+				return nil, fmt.Errorf("consul: client timeout %v is too short for blocking queries", client.Timeout)
+			}
+		}
+	case client.Timeout > 0 && client.Timeout < queryTimeout(cfg.WaitTime):
+		return nil, fmt.Errorf("consul: client timeout %v is shorter than a blocking query of %v", client.Timeout, queryTimeout(cfg.WaitTime))
+	}
 	cfg.Logger = cmp.Or(cfg.Logger, slog.Default())
 	return &Consul{cfg: cfg}, nil
 }
@@ -102,6 +135,11 @@ type registerBody struct {
 	Meta map[string]string
 	// Check configures the TTL health check for this instance.
 	Check check
+}
+
+// queryTimeout is the most a blocking query with the given wait may take.
+func queryTimeout(wait time.Duration) time.Duration {
+	return wait + wait/16 + queryMargin
 }
 
 type statusError int
@@ -227,24 +265,38 @@ func (c *Consul) Watch(ctx context.Context, name string, update func([]disc.Inst
 	first := true
 	var index uint64
 	retry := resil.Retry{MaxDelay: 5 * time.Second}
+	wait := c.cfg.WaitTime.String()
 	for attempt := 1; ctx.Err() == nil; {
-		q := url.Values{"passing": {"true"}, "index": {strconv.FormatUint(index, 10)}, "wait": {"5m"}}
+		q := url.Values{"passing": {"true"}, "index": {strconv.FormatUint(index, 10)}, "wait": {wait}}
 		if c.cfg.Datacenter != "" {
 			q.Set("dc", c.cfg.Datacenter)
 		}
 		var entries []healthEntry
-		h, err := c.request(ctx, http.MethodGet, "/v1/health/service/"+url.PathEscape(name)+"?"+q.Encode(), nil, &entries)
+		// A half-open connection must not stall discovery past the wait.
+		queryCtx, cancel := context.WithTimeout(ctx, queryTimeout(c.cfg.WaitTime))
+		h, err := c.request(queryCtx, http.MethodGet, "/v1/health/service/"+url.PathEscape(name)+"?"+q.Encode(), nil, &entries)
+		cancel()
 		if err != nil {
 			if status, ok := errors.AsType[statusError](err); ok && (status == 400 || status == 401 || status == 403) {
 				return err
 			}
-			c.cfg.Logger.DebugContext(ctx, "Consul discovery query failed", "service", name, "err", err)
+			if ctx.Err() != nil {
+				break
+			}
+			level := slog.LevelDebug
+			if attempt%warnEvery == 1 {
+				level = slog.LevelWarn
+			}
+			c.cfg.Logger.Log(ctx, level, "Consul discovery query failed", "service", name, "failures", attempt, "err", err)
 			select {
 			case <-ctx.Done():
 			case <-time.After(retry.Backoff(attempt)):
 			}
 			attempt++
 			continue
+		}
+		if attempt > 1 {
+			c.cfg.Logger.InfoContext(ctx, "Consul discovery query recovered", "service", name, "failures", attempt-1)
 		}
 		attempt = 1
 		next, _ := strconv.ParseUint(h.Get("X-Consul-Index"), 10, 64)

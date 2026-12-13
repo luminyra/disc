@@ -2,10 +2,19 @@
 
 ## [Unreleased]
 
+### Added
+
+- `consul.Config.WaitTime` sets the wait of blocking discovery queries. The default stays five minutes, shortened to fit within `Client.Timeout` when that is set; `New` rejects a `WaitTime` that a set `Client.Timeout` cannot hold, or a timeout too short for any blocking query.
+
 ### Changed
 
 - `AnnouncerConfig.Retry` with a zero `MaxDelay` now waits at most 30 seconds between registration attempts. The uncapped exponential backoff could leave a healthy instance unregistered for most of an hour after a long registry outage.
 - `DNS.Watch` treats a lookup that finds no records (`*net.DNSError` with `IsNotFound`) as an empty list and publishes it, instead of keeping the last snapshot. A headless Service scaled to zero no longer leaves clients dialing addresses that are gone.
+- Discovery failures are visible: `DNS.Watch` and `consul.Watch` log the first failed lookup and every tenth consecutive one at Warn instead of Debug, and the recovery at Info.
+
+### Fixed
+
+- consul: each blocking discovery query has a deadline of `WaitTime` plus the agent's jitter (up to `WaitTime/16`) and two seconds, so a half-open connection no longer stalls discovery when `Client.Timeout` is unset. And a `Client` with a 10-second `Timeout` no longer turns every query into a timeout followed by backoff.
 
 ## [0.1.0] - 2026-12-09
 
