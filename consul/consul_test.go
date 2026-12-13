@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -296,4 +297,39 @@ func TestWatchFailureLogging(t *testing.T) {
 			t.Fatal(logs.logs)
 		}
 	})
+}
+
+func TestAgentErrorBody(t *testing.T) {
+	c, _ := New(Config{Client: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		w.WriteHeader(403)
+		fmt.Fprint(w, "Permission denied: token lacks service:write\n"+strings.Repeat("x", 1000))
+		return w.Result(), nil
+	})}})
+	_, err := c.Register(t.Context(), disc.Instance{ID: "one", Service: "orders", Addr: "host:9000"})
+	want := "consul: agent returned HTTP 403: Permission denied: token lacks service:write\n" + strings.Repeat("x", maxErrorBody-45)
+	if err == nil || err.Error() != want {
+		t.Fatal(err)
+	}
+}
+
+// The ACL token is not sent to the host a redirect names.
+func TestNoRedirects(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("followed a redirect with", r.Header.Get("X-Consul-Token"))
+	}))
+	defer other.Close()
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer agent.Close()
+	shared := &http.Client{}
+	c, _ := New(Config{Addr: agent.URL, Token: "secret", Client: shared})
+	_, err := c.Register(t.Context(), disc.Instance{ID: "one", Service: "orders", Addr: "host:9000"})
+	if status, ok := errors.AsType[statusError](err); !ok || status.status != http.StatusTemporaryRedirect {
+		t.Fatal(err)
+	}
+	if shared.CheckRedirect != nil {
+		t.Fatal("changed the caller's client")
+	}
 }

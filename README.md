@@ -25,7 +25,7 @@ It prints the registered gRPC address followed by the withdrawn service name.
 
 ## Registry backends
 
-- `github.com/luminyra/disc/consul` uses the Consul agent HTTP API. Registration installs a passing TTL check, renews it every third of its TTL, and expires the lease after a full TTL without a successful renewal. Discovery uses blocking health queries of `WaitTime` (five minutes by default, shortened to fit a `Client.Timeout`), each with a deadline just past the wait, and logs persistent failures at Warn.
+- `github.com/luminyra/disc/consul` uses the Consul agent HTTP API. Registration installs a passing TTL check, renews it every third of its TTL, and expires the lease after a full TTL without a successful renewal. Discovery uses blocking health queries of `WaitTime` (five minutes by default, shortened to fit a `Client.Timeout`), each with a deadline just past the wait, and logs persistent failures at Warn. Requests do not follow redirects, so the ACL token stays with the agent, and agent errors include the reason Consul gives.
 
 The Consul module requires `coll` v0.1.0.
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net"
@@ -42,7 +43,10 @@ type Config struct {
 	// add, plus two seconds to answer. The default is five minutes, shortened
 	// to fit within Client.Timeout when that is set.
 	WaitTime time.Duration
-	// Client sends agent requests, including blocking discovery queries.
+	// Client sends agent requests, including blocking discovery queries. A
+	// copy is used that does not follow redirects, so the ACL token never
+	// reaches another host. Its Timeout, when set, must leave room for
+	// blocking queries; see WaitTime.
 	Client *http.Client
 	// Logger receives backend errors. Discovery logs the first failed query
 	// and every tenth consecutive one at Warn, the others at Debug, and the
@@ -75,8 +79,10 @@ func New(cfg Config) (*Consul, error) {
 	if cfg.TTL/3 <= 0 || cfg.DeregisterAfter <= 0 {
 		return nil, errors.New("consul: invalid health check duration")
 	}
-	client := cmp.Or(cfg.Client, http.DefaultClient)
-	cfg.Client = client
+	client := *cmp.Or(cfg.Client, http.DefaultClient)
+	// Redirects can cross trust boundaries. Never forward an ACL token to another agent.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	cfg.Client = &client
 	switch {
 	case cfg.WaitTime < 0:
 		return nil, errors.New("consul: invalid wait time")
@@ -142,10 +148,23 @@ func queryTimeout(wait time.Duration) time.Duration {
 	return wait + wait/16 + queryMargin
 }
 
-type statusError int
+// statusError carries the status and the start of the body of a failed
+// agent response, where Consul explains the failure.
+type statusError struct {
+	status int
+	body   string
+}
 
-// Error reports the HTTP status returned by the Consul agent.
-func (s statusError) Error() string { return fmt.Sprintf("consul: agent returned HTTP %d", s) }
+// maxErrorBody bounds the response body kept in a statusError.
+const maxErrorBody = 512
+
+// Error reports the HTTP status returned by the Consul agent and its reason.
+func (s statusError) Error() string {
+	if s.body == "" {
+		return fmt.Sprintf("consul: agent returned HTTP %d", s.status)
+	}
+	return fmt.Sprintf("consul: agent returned HTTP %d: %s", s.status, s.body)
+}
 
 func (c *Consul) request(ctx context.Context, method, path string, body []byte, out any) (http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.cfg.Addr+path, bytes.NewReader(body))
@@ -164,7 +183,8 @@ func (c *Consul) request(ctx context.Context, method, path string, body []byte, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return nil, statusError(resp.StatusCode)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+		return nil, statusError{resp.StatusCode, strings.TrimSpace(strings.ToValidUTF8(string(body), "\uFFFD"))}
 	}
 	if out != nil {
 		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
@@ -277,7 +297,7 @@ func (c *Consul) Watch(ctx context.Context, name string, update func([]disc.Inst
 		h, err := c.request(queryCtx, http.MethodGet, "/v1/health/service/"+url.PathEscape(name)+"?"+q.Encode(), nil, &entries)
 		cancel()
 		if err != nil {
-			if status, ok := errors.AsType[statusError](err); ok && (status == 400 || status == 401 || status == 403) {
+			if status, ok := errors.AsType[statusError](err); ok && (status.status == 400 || status.status == 401 || status.status == 403) {
 				return err
 			}
 			if ctx.Err() != nil {
