@@ -3,7 +3,10 @@ package disc
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -36,7 +39,7 @@ func TestAnnouncerValidation(t *testing.T) {
 	for _, tt := range []struct {
 		r    Registrar
 		inst Instance
-	}{{nil, inst}, {noop, Instance{Addr: "node:80"}}, {noop, Instance{Service: "orders", Addr: "node"}}, {noop, Instance{Service: "orders", Addr: ":9090"}}, {noop, Instance{Service: "orders", Addr: "host:0"}}} {
+	}{{nil, inst}, {noop, Instance{Addr: "node:80"}}, {noop, Instance{Service: "orders", Addr: "node"}}, {noop, Instance{Service: "orders", Addr: ":9090"}}, {noop, Instance{Service: "orders", Addr: "host:0"}}, {noop, Instance{Service: "orders", Addr: "0.0.0.0:9090"}}, {noop, Instance{Service: "orders", Addr: "[::]:9090"}}} {
 		a := NewAnnouncer(tt.r, tt.inst, AnnouncerConfig{})
 		if err := a.Start(t.Context()); err == nil {
 			t.Fatal(tt.inst)
@@ -286,4 +289,66 @@ func TestAnnouncerReadyWhileWithdrawalInFlight(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// An address from AnnouncerConfig.Addr is evaluated on the first
+// SetReady(true), checked like a static one, and evaluated again after a
+// failure.
+func TestAnnouncerLateAddress(t *testing.T) {
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var registered []Instance
+	reg := registerFunc(func(_ context.Context, inst Instance) (Registration, error) {
+		registered = append(registered, inst)
+		return &lease{drop: func(context.Context) error { return nil }}, nil
+	})
+	answers := []struct {
+		addr string
+		err  error
+	}{{"", errors.New("not listening")}, {"[::]:4321", nil}, {"10.0.0.5:4321", nil}}
+	calls := 0
+	addr := func() (string, error) {
+		answer := answers[calls]
+		calls++
+		return answer.addr, answer.err
+	}
+	logs := &levels{}
+	a := NewAnnouncer(reg, Instance{Service: "orders"}, AnnouncerConfig{Addr: addr, Logger: slog.New(logs)})
+	a.SetReady(true) // not started
+	if err := a.Start(t.Context()); err != nil || calls != 0 {
+		t.Fatal(err, calls)
+	}
+	a.SetReady(false)
+	for range 2 {
+		a.SetReady(true)
+	}
+	if calls != 2 || len(registered) != 0 || !slices.Equal(logs.logs, []string{"ERROR service registration address unavailable", "ERROR service registration address unavailable"}) {
+		t.Fatal(calls, registered, logs.logs)
+	}
+	a.SetReady(true)
+	a.SetReady(false)
+	a.SetReady(true)
+	if calls != 3 || len(registered) != 2 || registered[1].Addr != registered[0].Addr || registered[0].Addr != "10.0.0.5:4321" || registered[0].ID != "orders-"+host+"-4321" {
+		t.Fatal(calls, registered)
+	}
+	if err := a.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	a.SetReady(true) // stopped
+	if calls != 3 {
+		t.Fatal(calls)
+	}
+
+	both := NewAnnouncer(reg, Instance{Service: "orders", Addr: "node:9090"}, AnnouncerConfig{Addr: addr})
+	if err := both.Start(t.Context()); err == nil {
+		t.Fatal("accepted two addresses")
+	}
+	if err := (AnnouncerConfig{Timeout: -1}).Validate(); err == nil || err.(interface{ Field() string }).Field() != "timeout" || !strings.Contains(err.Error(), "negative") {
+		t.Fatal(err)
+	}
+	if err := (AnnouncerConfig{}).Validate(); err != nil {
+		t.Fatal(err)
+	}
 }

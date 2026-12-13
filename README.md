@@ -14,7 +14,7 @@ A `Discoverer.Watch` callback receives the complete instance list, including an 
 
 ## Publish a ready endpoint
 
-Pass a registrar to `NewAnnouncer` and add `srv.Serve("announce", announcer)` last in the app's startup order. Readiness registers the instance, and loss of readiness withdraws it before draining. A failed registration or lost lease is retried using the configured backoff, at most 30 seconds apart unless `Retry.MaxDelay` says otherwise. The standalone example runs this lifecycle against an in-process directory:
+Pass a registrar to `NewAnnouncer` and add `srv.Serve("announce", announcer)` last in the app's startup order. Readiness registers the instance, and loss of readiness withdraws it before draining. A failed registration or lost lease is retried using the configured backoff, at most 30 seconds apart unless `Retry.MaxDelay` says otherwise. The instance address must name a reachable host; a wildcard such as `0.0.0.0:9090` is rejected at start. The standalone example runs this lifecycle against an in-process directory:
 
 ```sh
 cd examples/announce
@@ -22,6 +22,34 @@ go run .
 ```
 
 It prints the registered gRPC address followed by the withdrawn service name.
+
+### Announce an address known only after start
+
+A listener bound to `:0` learns its port when it starts, and one bound to all interfaces reports a wildcard host that no client can dial. Leave `Instance.Addr` empty and set `AnnouncerConfig.Addr` instead: it is called on the first `SetReady(true)`, after the endpoint has started, and its result is checked like a static address.
+
+```go
+endpoint := rpc.NewEndpoint(":0", rpc.Options{})
+announcer := disc.NewAnnouncer(registry, disc.Instance{Service: "orders.v1.OrderService"}, disc.AnnouncerConfig{
+	Addr: func() (string, error) {
+		bound := endpoint.Addr()
+		if bound == nil {
+			return "", errors.New("gRPC endpoint has not started")
+		}
+		_, port, err := net.SplitHostPort(bound.String()) // [::]:43127
+		return net.JoinHostPort(os.Getenv("POD_IP"), port), err
+	},
+})
+app.Add(
+	srv.Serve("grpc", endpoint),
+	srv.Serve("announce", announcer), // last: withdrawn first
+)
+```
+
+If `Addr` fails, the announcer logs the error and stays unready until the next `SetReady(true)`.
+
+### Time to withdraw
+
+`SetReady(false)` deregisters synchronously and returns within `AnnouncerConfig.Timeout`, five seconds by default, whether or not the registry answered. When the announcer runs under srv, give readiness withdrawal at least that long: set `srv.Config.WithdrawTimeout` to no less than the announcer's `Timeout`, or lower the `Timeout`. Otherwise srv stops waiting before the instance has left the registry and starts draining while clients may still be sent to it.
 
 ### Configuration
 

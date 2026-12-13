@@ -4,12 +4,15 @@
 
 ### Added
 
+- `AnnouncerConfig.Addr func() (string, error)` supplies the address on the first `SetReady(true)` instead of at construction, for a listener bound to port 0 or to all interfaces. It is exclusive with `Instance.Addr` (`Start` reports an error when both are set), its result is checked like a static address, including the wildcard check, and a failure is logged at Error and leaves the announcer unready until the next `SetReady(true)`.
 - `AnnouncerConfig`, `DNSConfig` and `consul.Config` have `yaml`, `json`, `env`, `default`, `secret` and `usage` tags for github.com/luminyra/conf and a `Validate` method whose errors name the key, such as `ttl`. Keys: `AnnouncerConfig` `timeout`; `DNSConfig` `port`, `srv`, `interval`; `consul.Config` `addr`, `token` (secret), `datacenter`, `ttl`, `deregister_after`, `wait_time`. Functions, clients, resolvers, loggers and `Retry` are tagged `yaml:"-" json:"-"` and set in code.
+- The documentation of `AnnouncerConfig.Timeout` and `SetReady` states that a withdrawing `SetReady(false)` returns within `Timeout`; under srv, `WithdrawTimeout` should be at least that long.
 - `consul.Config.WaitTime` sets the wait of blocking discovery queries. The default stays five minutes, shortened to fit within `Client.Timeout` when that is set; `New` rejects a `WaitTime` that a set `Client.Timeout` cannot hold, or a timeout too short for any blocking query.
 
 ### Changed
 
 - `AnnouncerConfig.Retry` with a zero `MaxDelay` now waits at most 30 seconds between registration attempts. The uncapped exponential backoff could leave a healthy instance unregistered for most of an hour after a long registry outage.
+- `Announcer.Start` rejects an address whose host is a wildcard such as `0.0.0.0` or `::`, which would register an unreachable instance.
 - `DNS.Watch` treats a lookup that finds no records (`*net.DNSError` with `IsNotFound`) as an empty list and publishes it, instead of keeping the last snapshot. A headless Service scaled to zero no longer leaves clients dialing addresses that are gone.
 - Discovery failures are visible: `DNS.Watch` and `consul.Watch` log the first failed lookup and every tenth consecutive one at Warn instead of Debug, and the recovery at Info.
 - consul: requests no longer follow redirects, so the `X-Consul-Token` header is never forwarded to another host; a redirect is reported as an agent error. `New` uses a copy of `Config.Client` and leaves the caller's client unchanged.

@@ -19,7 +19,7 @@ import (
 // AnnouncerConfig controls registration timeouts and retry delays. Its tags
 // let github.com/luminyra/conf and YAML or JSON decoders fill Timeout; nest
 // it in a service's configuration under env:"ANNOUNCE" to read
-// ANNOUNCE_TIMEOUT. Retry and Logger are set in code.
+// ANNOUNCE_TIMEOUT. Retry, Logger and Addr are set in code.
 type AnnouncerConfig struct {
 	// Timeout bounds each registration or deregistration, defaulting to five
 	// seconds. It is also the most SetReady waits, so a SetReady(false)
@@ -32,6 +32,13 @@ type AnnouncerConfig struct {
 	Retry resil.Retry `yaml:"-" json:"-"`
 	// Logger receives registration failures and losses at Warn level.
 	Logger *slog.Logger `yaml:"-" json:"-"`
+	// Addr, when set, returns the host:port to announce. It is called on
+	// the first SetReady(true) rather than at construction, so the address
+	// may come from a listener bound to port 0 after it starts. Set either
+	// Addr or the Instance's Addr, not both. If Addr fails or returns an
+	// invalid address, the announcer logs the error at Error and stays
+	// unready; the next SetReady(true) calls it again.
+	Addr func() (string, error) `yaml:"-" json:"-"`
 }
 
 // Validate reports a negative timeout, named by its key, so that conf
@@ -61,11 +68,14 @@ type Announcer struct {
 	inst      Instance
 	cfg       AnnouncerConfig
 
-	mu      sync.Mutex
-	base    context.Context
-	latest  *readiness
-	done    chan struct{}
-	stopErr error
+	resolve sync.Mutex // serializes calls of cfg.Addr
+
+	mu       sync.Mutex
+	resolved bool // inst holds its final Addr and ID
+	base     context.Context
+	latest   *readiness
+	done     chan struct{}
+	stopErr  error
 }
 
 type readiness struct {
@@ -93,6 +103,10 @@ func NewAnnouncer(r Registrar, inst Instance, cfg AnnouncerConfig) *Announcer {
 
 // Start validates the instance and starts readiness processing without contacting
 // the registry. An empty instance ID becomes "<service>-<hostname>-<port>".
+// The address must name a reachable host: a wildcard such as 0.0.0.0 or [::],
+// as a listener bound to all interfaces reports, is rejected. An address
+// from AnnouncerConfig.Addr is checked the same way when it is first
+// evaluated.
 func (a *Announcer) Start(ctx context.Context) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -102,22 +116,75 @@ func (a *Announcer) Start(ctx context.Context) error {
 	if a.latest != nil {
 		return errors.New("disc: announcer has already started or stopped")
 	}
-	host, port, err := net.SplitHostPort(a.inst.Addr)
-	number, portErr := strconv.ParseUint(port, 10, 16)
-	if a.registrar == nil || strings.TrimSpace(a.inst.Service) == "" || err != nil || host == "" || portErr != nil || number == 0 {
+	if a.registrar == nil || strings.TrimSpace(a.inst.Service) == "" {
 		return errors.New("disc: announcer requires a registrar, service name and host:port address")
 	}
-	if a.inst.ID == "" {
-		name, err := os.Hostname()
+	if a.cfg.Addr != nil {
+		if a.inst.Addr != "" {
+			return errors.New("disc: announcer takes the instance address or AnnouncerConfig.Addr, not both")
+		}
+	} else {
+		inst, err := a.complete(a.inst.Addr)
 		if err != nil {
 			return err
 		}
-		a.inst.ID = a.inst.Service + "-" + name + "-" + port
+		a.inst, a.resolved = inst, true
 	}
 	a.base = context.WithoutCancel(ctx)
 	a.set(a.base, false, false)
 	go a.run()
 	return nil
+}
+
+// complete returns the instance with addr, after checking it, and with the
+// default ID when it has none.
+func (a *Announcer) complete(addr string) (Instance, error) {
+	host, port, err := net.SplitHostPort(addr)
+	number, portErr := strconv.ParseUint(port, 10, 16)
+	if err != nil || host == "" || portErr != nil || number == 0 {
+		return Instance{}, errors.New("disc: announcer requires a host:port address, not " + strconv.Quote(addr))
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
+		return Instance{}, errors.New("disc: announcer address " + addr + " is a wildcard; announce a reachable host")
+	}
+	inst := a.inst
+	inst.Addr = addr
+	if inst.ID == "" {
+		name, err := os.Hostname()
+		if err != nil {
+			return Instance{}, err
+		}
+		inst.ID = inst.Service + "-" + name + "-" + port
+	}
+	return inst, nil
+}
+
+// resolveAddr evaluates AnnouncerConfig.Addr once it is needed and reports
+// whether the instance has its address. It runs outside mu, so a slow Addr
+// does not hold up Shutdown.
+func (a *Announcer) resolveAddr() bool {
+	a.resolve.Lock()
+	defer a.resolve.Unlock()
+	a.mu.Lock()
+	done := a.resolved || a.latest == nil || a.latest.stop
+	a.mu.Unlock()
+	if done {
+		return true // SetReady itself ignores an announcer that is not running
+	}
+	addr, err := a.cfg.Addr()
+	var inst Instance
+	if err == nil {
+		inst, err = a.complete(addr)
+	}
+	if err != nil {
+		a.cfg.Logger.Error("service registration address unavailable", "service", a.inst.Service, "err", err)
+		return false
+	}
+	// Only unready states have run so far, and they do not read inst.
+	a.mu.Lock()
+	a.inst, a.resolved = inst, true
+	a.mu.Unlock()
+	return true
 }
 
 // set replaces the desired state while holding mu. Canceling the superseded
@@ -132,10 +199,15 @@ func (a *Announcer) set(parent context.Context, ready, stop bool) *readiness {
 	return state
 }
 
-// SetReady attempts to register or withdraw synchronously, within Timeout.
+// SetReady attempts to register or withdraw synchronously, and returns
+// within Timeout (plus the time AnnouncerConfig.Addr takes, on the first
+// SetReady(true)) even when the registry has not answered.
 // A newer desired state supersedes pending work. Failed requests are retried
 // in the background while that state is still desired.
 func (a *Announcer) SetReady(ready bool) {
+	if ready && !a.resolveAddr() {
+		return
+	}
 	a.mu.Lock()
 	state := a.latest
 	if state == nil || state.stop {
