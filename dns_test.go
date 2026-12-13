@@ -3,8 +3,10 @@ package disc
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"reflect"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -88,4 +90,66 @@ func TestDNSRequiresHost(t *testing.T) {
 			t.Fatal("missing host accepted")
 		}
 	}
+}
+
+type hostFunc func() ([]string, error)
+
+func (f hostFunc) LookupHost(context.Context, string) ([]string, error) { return f() }
+func (f hostFunc) LookupSRV(context.Context, string, string, string) (string, []*net.SRV, error) {
+	return "", nil, errors.New("unused")
+}
+
+type levels struct {
+	slog.Handler
+	logs []string
+}
+
+func (l *levels) Enabled(context.Context, slog.Level) bool { return true }
+func (l *levels) Handle(_ context.Context, r slog.Record) error {
+	l.logs = append(l.logs, r.Level.String()+" "+r.Message)
+	return nil
+}
+
+// A name with no records empties the snapshot, so clients stop dialing
+// addresses that are gone. Persistent failures surface at Warn, throttled,
+// and the recovery at Info.
+func TestDNSNotFoundAndLogging(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		logs := &levels{}
+		d := NewDNS(DNSConfig{Host: func(s string) string { return s }, Logger: slog.New(logs)})
+		calls := 0
+		d.resolver = hostFunc(func() ([]string, error) {
+			calls++
+			switch {
+			case calls == 1:
+				return []string{"10.0.0.1"}, nil
+			case calls <= 13:
+				return nil, errors.New("server misbehaving")
+			case calls == 14:
+				return nil, &net.DNSError{Err: "no such host", Name: "orders", IsNotFound: true}
+			default:
+				cancel()
+				return nil, &net.DNSError{Err: "operation was canceled", Name: "orders"}
+			}
+		})
+		var updates [][]Instance
+		if err := d.Watch(ctx, "orders", func(items []Instance) { updates = append(updates, items) }); err != context.Canceled {
+			t.Fatal(err)
+		}
+		if len(updates) != 2 || len(updates[0]) != 1 || len(updates[1]) != 0 {
+			t.Fatal(updates)
+		}
+		var notable []string
+		for _, log := range logs.logs {
+			if log != "DEBUG DNS lookup failed" {
+				notable = append(notable, log)
+			}
+		}
+		want := []string{"WARN DNS lookup failed", "WARN DNS lookup failed", "INFO DNS lookup recovered"}
+		if !slices.Equal(notable, want) || len(logs.logs) != 13 {
+			t.Fatal(logs.logs)
+		}
+	})
 }

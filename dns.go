@@ -27,9 +27,14 @@ type DNSConfig struct {
 	Interval time.Duration
 	// Resolver defaults to net.DefaultResolver.
 	Resolver *net.Resolver
-	// Logger receives temporary resolution errors at Debug level.
+	// Logger receives resolution errors: the first failed lookup and every
+	// tenth consecutive one at Warn, the others at Debug, and the recovery
+	// at Info.
 	Logger *slog.Logger
 }
+
+// dnsWarnEvery is how many consecutive failed lookups pass between Warn records.
+const dnsWarnEvery = 10
 
 // DNS discovers service endpoints by polling DNS.
 type DNS struct {
@@ -52,7 +57,8 @@ func NewDNS(cfg DNSConfig) *DNS {
 }
 
 // Watch publishes address-sorted snapshots. Transient lookup errors preserve
-// the last snapshot. A successful lookup with no records publishes an empty list.
+// the last snapshot. A lookup that finds no records, such as an NXDOMAIN
+// answer for a headless Service scaled to zero, publishes an empty list.
 func (d *DNS) Watch(ctx context.Context, service string, update func([]Instance)) error {
 	if d.cfg.Host == nil {
 		return errors.New("disc: DNS requires a host mapping")
@@ -62,11 +68,27 @@ func (d *DNS) Watch(ctx context.Context, service string, update func([]Instance)
 		return errors.New("disc: DNS mapped service to an empty host")
 	}
 	var last fp.Option[[]string]
+	failures := 0
 	for ctx.Err() == nil {
 		addrs, err := d.addresses(ctx, host)
+		if dnsErr, ok := errors.AsType[*net.DNSError](err); ok && dnsErr.IsNotFound {
+			addrs, err = nil, nil
+		}
+		if err != nil && ctx.Err() != nil {
+			break
+		}
 		if err != nil {
-			d.cfg.Logger.DebugContext(ctx, "DNS lookup failed", "host", host, "err", err)
+			failures++
+			level := slog.LevelDebug
+			if failures%dnsWarnEvery == 1 {
+				level = slog.LevelWarn
+			}
+			d.cfg.Logger.Log(ctx, level, "DNS lookup failed", "host", host, "failures", failures, "err", err)
 		} else {
+			if failures > 0 {
+				d.cfg.Logger.InfoContext(ctx, "DNS lookup recovered", "host", host, "failures", failures)
+				failures = 0
+			}
 			addrs = coll.Uniq(addrs)
 			slices.Sort(addrs)
 			if previous, ok := last.Get(); !ok || !slices.Equal(previous, addrs) {

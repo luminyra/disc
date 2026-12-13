@@ -10,7 +10,7 @@ directory := disc.NewStatic(disc.Instance{
 directory.Set("inventory.v1.InventoryService", disc.Instance{Addr: "inventory-b:9090"})
 ```
 
-A `Discoverer.Watch` callback receives the complete instance list, including an initial snapshot and an empty list when the last instance disappears. It must return promptly. Temporary backend failures preserve the last known list. For Kubernetes headless Services, use `NewDNS` with a `Host` mapping from the protobuf service name to the Kubernetes DNS name. A/AAAA mode supplies port 9090 by default. SRV mode uses the ports published in DNS.
+A `Discoverer.Watch` callback receives the complete instance list, including an initial snapshot and an empty list when the last instance disappears. It must return promptly. Temporary backend failures preserve the last known list. For Kubernetes headless Services, use `NewDNS` with a `Host` mapping from the protobuf service name to the Kubernetes DNS name. A/AAAA mode supplies port 9090 by default. SRV mode uses the ports published in DNS. A name without records publishes an empty list. Persistent lookup failures are logged at Warn.
 
 ## Publish a ready endpoint
 
