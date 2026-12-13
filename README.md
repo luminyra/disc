@@ -14,7 +14,7 @@ A `Discoverer.Watch` callback receives the complete instance list, including an 
 
 ## Publish a ready endpoint
 
-Pass a registrar to `NewAnnouncer` and add `srv.Serve("announce", announcer)` last in the app's startup order. Readiness registers the instance, and loss of readiness withdraws it before draining. A failed registration or lost lease is retried using the configured backoff. The standalone example runs this lifecycle against an in-process directory:
+Pass a registrar to `NewAnnouncer` and add `srv.Serve("announce", announcer)` last in the app's startup order. Readiness registers the instance, and loss of readiness withdraws it before draining. A failed registration or lost lease is retried using the configured backoff, at most 30 seconds apart unless `Retry.MaxDelay` says otherwise. The standalone example runs this lifecycle against an in-process directory:
 
 ```sh
 cd examples/announce

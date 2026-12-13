@@ -21,6 +21,8 @@ type AnnouncerConfig struct {
 	// Timeout bounds each registration or deregistration, defaulting to five seconds.
 	Timeout time.Duration
 	// Retry supplies backoff delays after failures and lost registrations.
+	// A zero MaxDelay means 30 seconds, so that an instance registers soon
+	// after a long registry outage ends.
 	Retry resil.Retry
 	// Logger receives registration failures and losses at Warn level.
 	Logger *slog.Logger
@@ -48,12 +50,16 @@ type readiness struct {
 	attempted chan struct{}
 }
 
+// defaultMaxRetryDelay caps the wait between registration attempts.
+const defaultMaxRetryDelay = 30 * time.Second
+
 // NewAnnouncer constructs an initially unready announcer. Start validates its
 // instance, and the first SetReady(true) establishes its registration.
 func NewAnnouncer(r Registrar, inst Instance, cfg AnnouncerConfig) *Announcer {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 5 * time.Second
 	}
+	cfg.Retry.MaxDelay = cmp.Or(cfg.Retry.MaxDelay, defaultMaxRetryDelay)
 	cfg.Logger = cmp.Or(cfg.Logger, slog.Default())
 	inst.Meta = maps.Clone(inst.Meta)
 	return &Announcer{registrar: r, inst: inst, cfg: cfg, done: make(chan struct{})}

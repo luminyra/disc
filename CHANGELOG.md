@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `AnnouncerConfig.Retry` with a zero `MaxDelay` now waits at most 30 seconds between registration attempts. The uncapped exponential backoff could leave a healthy instance unregistered for most of an hour after a long registry outage.
+
 ## [0.1.0] - 2026-12-09
 
 Released as `v0.1.0` and `consul/v0.1.0`.

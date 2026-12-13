@@ -71,6 +71,17 @@ func TestAnnouncerValidation(t *testing.T) {
 	}
 }
 
+// Without a configured cap, retries after a long outage stay at most 30
+// seconds apart.
+func TestAnnouncerRetryCap(t *testing.T) {
+	if got := NewAnnouncer(nil, Instance{}, AnnouncerConfig{}).cfg.Retry.Backoff(20); got != 30*time.Second {
+		t.Fatal(got)
+	}
+	if got := NewAnnouncer(nil, Instance{}, AnnouncerConfig{Retry: resil.Retry{MaxDelay: time.Minute}}).cfg.Retry.Backoff(20); got != time.Minute {
+		t.Fatal(got)
+	}
+}
+
 func TestAnnouncerRetryAndLoss(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		host, err := os.Hostname()
