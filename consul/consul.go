@@ -25,33 +25,83 @@ import (
 	"github.com/luminyra/resil"
 )
 
-// Config controls access to the local Consul agent.
+// Config controls access to the local Consul agent. Its tags let
+// github.com/luminyra/conf and YAML or JSON decoders fill it; nest it in a
+// service's configuration under env:"CONSUL" to read CONSUL_ADDR,
+// CONSUL_TOKEN, CONSUL_DATACENTER, CONSUL_TTL, CONSUL_DEREGISTER_AFTER and
+// CONSUL_WAIT_TIME, with the program's prefix when it has one. The keys
+// match those of github.com/luminyra/conf/consul.KVConfig. Client and
+// Logger are set in code.
 type Config struct {
 	// Addr is the agent base URL. The default is http://127.0.0.1:8500.
-	Addr string
+	Addr string `yaml:"addr" json:"addr" env:"ADDR" default:"http://127.0.0.1:8500" usage:"Consul agent URL"`
 	// Token is an optional ACL token.
-	Token string
+	Token string `yaml:"token" json:"token" env:"TOKEN" secret:"true" usage:"Consul ACL token"`
 	// Datacenter selects the datacenter for discovery queries.
-	Datacenter string
+	Datacenter string `yaml:"datacenter" json:"datacenter" env:"DATACENTER" usage:"datacenter of discovery queries; empty for the agent's own"`
 	// TTL is the check lifetime. The default is 15 seconds.
-	TTL time.Duration
+	TTL time.Duration `yaml:"ttl" json:"ttl" env:"TTL" default:"15s" usage:"lifetime of the registration's TTL check, renewed every third of it"`
 	// DeregisterAfter is the duration a critical service may remain registered.
 	// The default is one minute.
-	DeregisterAfter time.Duration
+	DeregisterAfter time.Duration `yaml:"deregister_after" json:"deregister_after" env:"DEREGISTER_AFTER" default:"1m" usage:"how long the agent keeps a critical registration"`
 	// WaitTime is how long a blocking discovery query waits for a change.
 	// Each query is given WaitTime, plus the up to WaitTime/16 the agent may
 	// add, plus two seconds to answer. The default is five minutes, shortened
-	// to fit within Client.Timeout when that is set.
-	WaitTime time.Duration
+	// to fit within Client.Timeout when that is set. It has no default tag,
+	// so that zero keeps that adjustment.
+	WaitTime time.Duration `yaml:"wait_time" json:"wait_time" env:"WAIT_TIME" usage:"wait of blocking discovery queries; zero for 5m, shortened to fit the client timeout"`
 	// Client sends agent requests, including blocking discovery queries. A
 	// copy is used that does not follow redirects, so the ACL token never
 	// reaches another host. Its Timeout, when set, must leave room for
 	// blocking queries; see WaitTime.
-	Client *http.Client
+	Client *http.Client `yaml:"-" json:"-"`
 	// Logger receives backend errors. Discovery logs the first failed query
 	// and every tenth consecutive one at Warn, the others at Debug, and the
 	// recovery at Info.
-	Logger *slog.Logger
+	Logger *slog.Logger `yaml:"-" json:"-"`
+}
+
+// Validate reports an invalid agent URL or health check or wait duration,
+// each named by its key, so that conf reports them as fields such as
+// consul.addr. Zero durations mean their defaults. New calls it.
+func (cfg Config) Validate() error {
+	var errs []error
+	if _, err := agentURL(cfg.Addr); err != nil {
+		errs = append(errs, fieldError{"addr", err})
+	}
+	if cfg.TTL != 0 && cfg.TTL/3 <= 0 {
+		errs = append(errs, fieldError{"ttl", errors.New("must be at least 3ns")})
+	}
+	if cfg.DeregisterAfter < 0 {
+		errs = append(errs, fieldError{"deregister_after", errors.New("must not be negative")})
+	}
+	if cfg.WaitTime < 0 {
+		errs = append(errs, fieldError{"wait_time", errors.New("must not be negative")})
+	}
+	return errors.Join(errs...)
+}
+
+// fieldError is an error about one setting of Config. conf reports each as
+// a FieldError of its own, with Field set to the key.
+type fieldError struct {
+	field string
+	err   error
+}
+
+func (e fieldError) Error() string { return e.field + ": " + e.err.Error() }
+func (e fieldError) Field() string { return e.field }
+func (e fieldError) Unwrap() error { return e.err }
+
+// agentURL returns addr, or the default address when it is empty, without
+// a trailing slash, after checking that it is an http or https URL without
+// credentials, query or fragment.
+func agentURL(addr string) (string, error) {
+	addr = strings.TrimRight(cmp.Or(addr, "http://127.0.0.1:8500"), "/")
+	u, err := url.Parse(addr)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("invalid agent URL")
+	}
+	return addr, nil
 }
 
 const (
@@ -72,23 +122,17 @@ type Consul struct{ cfg Config }
 
 // New validates cfg without making a request to the agent.
 func New(cfg Config) (*Consul, error) {
-	cfg.Addr = strings.TrimRight(cmp.Or(cfg.Addr, "http://127.0.0.1:8500"), "/")
-	u, err := url.Parse(cfg.Addr)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, errors.New("consul: invalid agent URL")
+	if err := cfg.Validate(); err != nil {
+		return nil, fmt.Errorf("consul: %w", err)
 	}
+	cfg.Addr, _ = agentURL(cfg.Addr)
 	cfg.TTL = cmp.Or(cfg.TTL, 15*time.Second)
 	cfg.DeregisterAfter = cmp.Or(cfg.DeregisterAfter, time.Minute)
-	if cfg.TTL/3 <= 0 || cfg.DeregisterAfter <= 0 {
-		return nil, errors.New("consul: invalid health check duration")
-	}
 	client := *cmp.Or(cfg.Client, http.DefaultClient)
 	// Redirects can cross trust boundaries. Never forward an ACL token to another agent.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	cfg.Client = &client
 	switch {
-	case cfg.WaitTime < 0:
-		return nil, errors.New("consul: invalid wait time")
 	case cfg.WaitTime == 0:
 		cfg.WaitTime = defaultWaitTime
 		if client.Timeout > 0 {

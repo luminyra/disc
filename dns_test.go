@@ -153,3 +153,26 @@ func TestDNSNotFoundAndLogging(t *testing.T) {
 		}
 	})
 }
+
+func TestDNSConfigValidate(t *testing.T) {
+	for _, tt := range []struct {
+		cfg    DNSConfig
+		fields []string
+	}{
+		{DNSConfig{}, nil},
+		{DNSConfig{Port: "8080", Interval: time.Second}, nil},
+		{DNSConfig{Port: "0"}, []string{"port"}},
+		{DNSConfig{Port: "http", Interval: -1}, []string{"port", "interval"}},
+		{DNSConfig{Port: "70000"}, []string{"port"}},
+	} {
+		var fields []string
+		if err := tt.cfg.Validate(); err != nil {
+			for _, e := range err.(interface{ Unwrap() []error }).Unwrap() {
+				fields = append(fields, e.(interface{ Field() string }).Field())
+			}
+		}
+		if !slices.Equal(fields, tt.fields) {
+			t.Errorf("%+v: fields %v", tt.cfg, fields)
+		}
+	}
+}

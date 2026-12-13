@@ -15,22 +15,42 @@ import (
 	"github.com/luminyra/fp"
 )
 
-// DNSConfig controls discovery via A/AAAA or SRV lookups.
+// DNSConfig controls discovery via A/AAAA or SRV lookups. Its tags let
+// github.com/luminyra/conf and YAML or JSON decoders fill Port, SRV and
+// Interval; nest it in a service's configuration under env:"DNS" to read
+// DNS_PORT, DNS_SRV and DNS_INTERVAL. Host, Resolver and Logger are set in
+// code.
 type DNSConfig struct {
 	// Host maps the protobuf service name to its DNS name. It is required.
-	Host func(service string) string
+	Host func(service string) string `yaml:"-" json:"-"`
 	// Port is the endpoint port in A/AAAA mode. It defaults to "9090".
-	Port string
+	Port string `yaml:"port" json:"port" env:"PORT" default:"9090" usage:"endpoint port in A/AAAA mode"`
 	// SRV selects _grpc._tcp SRV records, which supply their own ports.
-	SRV bool
+	SRV bool `yaml:"srv" json:"srv" env:"SRV" usage:"look up _grpc._tcp SRV records, which carry the ports"`
 	// Interval is the time between lookups. The default is 15 seconds.
-	Interval time.Duration
+	Interval time.Duration `yaml:"interval" json:"interval" env:"INTERVAL" default:"15s" usage:"time between DNS lookups"`
 	// Resolver defaults to net.DefaultResolver.
-	Resolver *net.Resolver
+	Resolver *net.Resolver `yaml:"-" json:"-"`
 	// Logger receives resolution errors: the first failed lookup and every
 	// tenth consecutive one at Warn, the others at Debug, and the recovery
 	// at Info.
-	Logger *slog.Logger
+	Logger *slog.Logger `yaml:"-" json:"-"`
+}
+
+// Validate reports a port that is not a number from 1 to 65535 or a
+// negative interval, each named by its key, so that conf reports them as
+// fields such as dns.port. A missing Host is left to Watch.
+func (cfg DNSConfig) Validate() error {
+	var errs []error
+	if cfg.Port != "" {
+		if n, err := strconv.ParseUint(cfg.Port, 10, 16); err != nil || n == 0 {
+			errs = append(errs, fieldError{"port", errors.New("must be a number from 1 to 65535")})
+		}
+	}
+	if cfg.Interval < 0 {
+		errs = append(errs, fieldError{"interval", errors.New("must not be negative")})
+	}
+	return errors.Join(errs...)
 }
 
 // dnsWarnEvery is how many consecutive failed lookups pass between Warn records.

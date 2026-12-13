@@ -376,3 +376,31 @@ func TestRegisterCleanup(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigValidate(t *testing.T) {
+	for _, tt := range []struct {
+		cfg    Config
+		fields []string
+	}{
+		{Config{}, nil},
+		{Config{Addr: "https://consul:8501/", TTL: time.Second, DeregisterAfter: time.Minute, WaitTime: time.Minute}, nil},
+		{Config{Addr: "http://user:pw@consul"}, []string{"addr"}},
+		{Config{Addr: "consul:8500", TTL: -time.Second, DeregisterAfter: -1, WaitTime: -1}, []string{"addr", "ttl", "deregister_after", "wait_time"}},
+	} {
+		var fields []string
+		if err := tt.cfg.Validate(); err != nil {
+			for _, e := range err.(interface{ Unwrap() []error }).Unwrap() {
+				fields = append(fields, e.(interface{ Field() string }).Field())
+			}
+			if _, err := New(tt.cfg); err == nil || !strings.HasPrefix(err.Error(), "consul: "+fields[0]+": ") {
+				t.Errorf("%+v: New = %v", tt.cfg, err)
+			}
+		}
+		if !slices.Equal(fields, tt.fields) {
+			t.Errorf("%+v: fields %v", tt.cfg, fields)
+		}
+	}
+	if c, _ := New(Config{Addr: "https://consul:8501/"}); c.cfg.Addr != "https://consul:8501" {
+		t.Fatal(c.cfg.Addr)
+	}
+}

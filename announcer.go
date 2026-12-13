@@ -16,17 +16,43 @@ import (
 	"github.com/luminyra/resil"
 )
 
-// AnnouncerConfig controls registration timeouts and retry delays.
+// AnnouncerConfig controls registration timeouts and retry delays. Its tags
+// let github.com/luminyra/conf and YAML or JSON decoders fill Timeout; nest
+// it in a service's configuration under env:"ANNOUNCE" to read
+// ANNOUNCE_TIMEOUT. Retry and Logger are set in code.
 type AnnouncerConfig struct {
-	// Timeout bounds each registration or deregistration, defaulting to five seconds.
-	Timeout time.Duration
+	// Timeout bounds each registration or deregistration, defaulting to five
+	// seconds. It is also the most SetReady waits, so a SetReady(false)
+	// that withdraws the instance returns within Timeout; give the
+	// lifecycle's readiness withdrawal at least this long.
+	Timeout time.Duration `yaml:"timeout" json:"timeout" env:"TIMEOUT" default:"5s" usage:"time limit of each registration or withdrawal"`
 	// Retry supplies backoff delays after failures and lost registrations.
 	// A zero MaxDelay means 30 seconds, so that an instance registers soon
 	// after a long registry outage ends.
-	Retry resil.Retry
+	Retry resil.Retry `yaml:"-" json:"-"`
 	// Logger receives registration failures and losses at Warn level.
-	Logger *slog.Logger
+	Logger *slog.Logger `yaml:"-" json:"-"`
 }
+
+// Validate reports a negative timeout, named by its key, so that conf
+// reports it as a field such as announce.timeout.
+func (cfg AnnouncerConfig) Validate() error {
+	if cfg.Timeout < 0 {
+		return fieldError{"timeout", errors.New("must not be negative")}
+	}
+	return nil
+}
+
+// fieldError is an error about one setting of a configuration. conf reports
+// each as a FieldError of its own, with Field set to the key.
+type fieldError struct {
+	field string
+	err   error
+}
+
+func (e fieldError) Error() string { return e.field + ": " + e.err.Error() }
+func (e fieldError) Field() string { return e.field }
+func (e fieldError) Unwrap() error { return e.err }
 
 // Announcer registers an endpoint while it is ready. Add it last with srv.Serve
 // so withdrawal reaches the registry before the service drains.
