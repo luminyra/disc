@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
+Released as `v0.2.0` and `consul/v0.2.0`.
+
 ### Added
 
 - `AnnouncerConfig.Addr func() (string, error)` supplies the address on the first `SetReady(true)` instead of at construction, for a listener bound to port 0 or to all interfaces. It is exclusive with `Instance.Addr` (`Start` reports an error when both are set), its result is checked like a static address, including the wildcard check, and a failure is logged at Error and leaves the announcer unready until the next `SetReady(true)`.
