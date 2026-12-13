@@ -134,7 +134,11 @@ func (a *Announcer) Wait() error {
 }
 
 // Shutdown withdraws any remaining registration and finishes the announcer.
-// The context bounds the wait and the final deregistration.
+// The context bounds the wait and the final deregistration, which also
+// stops after Timeout. A registry request in flight is canceled first; a
+// Registrar may take a moment to return from it, such as the two seconds
+// github.com/luminyra/disc/consul allows for cleaning up a canceled
+// registration.
 func (a *Announcer) Shutdown(ctx context.Context) error {
 	a.mu.Lock()
 	switch {

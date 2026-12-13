@@ -59,6 +59,9 @@ const (
 	// queryMargin is the time a blocking query allows the agent to answer
 	// after the wait and its jitter.
 	queryMargin = 2 * time.Second
+	// cleanupTimeout bounds the deregistration that follows a registration
+	// whose outcome is unknown.
+	cleanupTimeout = 2 * time.Second
 	// warnEvery is how many consecutive failed discovery queries pass
 	// between Warn records.
 	warnEvery = 10
@@ -195,7 +198,10 @@ func (c *Consul) request(ctx context.Context, method, path string, body []byte, 
 }
 
 // Register installs a passing TTL check and starts renewing it independently
-// of ctx. The returned registration owns the renewal loop.
+// of ctx. The returned registration owns the renewal loop. When the request
+// fails without an answer from the agent, as when ctx ends first, the agent
+// may still have registered the instance, so Register deregisters it on a
+// best-effort basis, within two seconds, before returning the error.
 func (c *Consul) Register(ctx context.Context, inst disc.Instance) (disc.Registration, error) {
 	host, rawPort, err := net.SplitHostPort(inst.Addr)
 	port, portErr := strconv.ParseUint(rawPort, 10, 16)
@@ -205,7 +211,17 @@ func (c *Consul) Register(ctx context.Context, inst disc.Instance) (disc.Registr
 	b := registerBody{ID: inst.ID, Name: inst.Service, Address: host, Port: int(port), Meta: inst.Meta,
 		Check: check{TTL: c.cfg.TTL.String(), DeregisterCriticalServiceAfter: c.cfg.DeregisterAfter.String(), Status: "passing"}}
 	body, _ := json.Marshal(b)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if _, err = c.request(ctx, http.MethodPut, "/v1/agent/service/register", body, nil); err != nil {
+		if _, answered := errors.AsType[statusError](err); !answered {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+			defer cancel()
+			if _, dropErr := c.request(cleanup, http.MethodPut, "/v1/agent/service/deregister/"+url.PathEscape(inst.ID), nil, nil); dropErr != nil {
+				c.cfg.Logger.DebugContext(ctx, "Consul cleanup after failed registration failed", "id", inst.ID, "err", dropErr)
+			}
+		}
 		return nil, err
 	}
 	run, cancel := context.WithCancel(context.WithoutCancel(ctx))

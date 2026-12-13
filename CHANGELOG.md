@@ -17,6 +17,7 @@
 ### Fixed
 
 - consul: each blocking discovery query has a deadline of `WaitTime` plus the agent's jitter (up to `WaitTime/16`) and two seconds, so a half-open connection no longer stalls discovery when `Client.Timeout` is unset. And a `Client` with a 10-second `Timeout` no longer turns every query into a timeout followed by backoff.
+- consul: when a registration request fails without an answer from the agent, for example because its context ended, `Register` deregisters the instance on a best-effort basis within two seconds, so an instance the agent did register does not stay passing until its TTL expires.
 
 ## [0.1.0] - 2026-12-09
 

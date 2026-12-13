@@ -333,3 +333,46 @@ func TestNoRedirects(t *testing.T) {
 		t.Fatal("changed the caller's client")
 	}
 }
+
+// A registration whose outcome is unknown is withdrawn; one the agent
+// refused is not.
+func TestRegisterCleanup(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		respond func(*http.Request) (*http.Response, error)
+		drops   int
+	}{
+		{"canceled", func(r *http.Request) (*http.Response, error) {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}, 1},
+		{"connection reset", func(*http.Request) (*http.Response, error) { return nil, errors.New("connection reset") }, 1},
+		{"refused", func(*http.Request) (*http.Response, error) {
+			w := httptest.NewRecorder()
+			w.WriteHeader(500)
+			return w.Result(), nil
+		}, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var drops atomic.Int32
+			c, _ := New(Config{Client: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				if r.URL.EscapedPath() == "/v1/agent/service/deregister/one" {
+					if _, ok := r.Context().Deadline(); !ok || r.Context().Err() != nil {
+						t.Error("cleanup without its own deadline")
+					}
+					drops.Add(1)
+					return httptest.NewRecorder().Result(), nil
+				}
+				return tt.respond(r)
+			})}})
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer cancel()
+			if _, err := c.Register(ctx, disc.Instance{ID: "one", Service: "orders", Addr: "host:9000"}); err == nil {
+				t.Fatal("registered")
+			}
+			if int(drops.Load()) != tt.drops {
+				t.Fatal(drops.Load())
+			}
+		})
+	}
+}
