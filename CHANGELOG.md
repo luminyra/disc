@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+Released as `v0.3.0`, `consul/v0.3.0` and `k8s/v0.1.0`.
+
 ### Added
 
 - `Instance.Weight` (relative share of traffic; zero means unset, which `Instance.EffectiveWeight` reports as 1) and `Instance.Zone` (locality). `Static` publishes them as given, `DNS` sets `Weight` from SRV records, and the consul and k8s backends fill them as described below.
