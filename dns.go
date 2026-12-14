@@ -16,17 +16,22 @@ import (
 )
 
 // DNSConfig controls discovery via A/AAAA or SRV lookups. Its tags let
-// github.com/luminyra/conf and YAML or JSON decoders fill Port, SRV and
-// Interval; nest it in a service's configuration under env:"DNS" to read
-// DNS_PORT, DNS_SRV and DNS_INTERVAL. Host, Resolver and Logger are set in
-// code.
+// github.com/luminyra/conf and YAML or JSON decoders fill Port, SRV,
+// SRVName and Interval; nest it in a service's configuration under
+// env:"DNS" to read DNS_PORT, DNS_SRV, DNS_SRV_NAME and DNS_INTERVAL. Host,
+// Resolver and Logger are set in code.
 type DNSConfig struct {
 	// Host maps the protobuf service name to its DNS name. It is required.
 	Host func(service string) string `yaml:"-" json:"-"`
 	// Port is the endpoint port in A/AAAA mode. It defaults to "9090".
 	Port string `yaml:"port" json:"port" env:"PORT" default:"9090" usage:"endpoint port in A/AAAA mode"`
-	// SRV selects _grpc._tcp SRV records, which supply their own ports.
-	SRV bool `yaml:"srv" json:"srv" env:"SRV" usage:"look up _grpc._tcp SRV records, which carry the ports"`
+	// SRV selects _<SRVName>._tcp SRV records, which supply their own ports
+	// and weights.
+	SRV bool `yaml:"srv" json:"srv" env:"SRV" usage:"look up _<srv_name>._tcp SRV records, which carry the ports"`
+	// SRVName is the service label of SRV queries, which Kubernetes takes
+	// from the port name, such as "http" for _http._tcp. It defaults to
+	// "grpc".
+	SRVName string `yaml:"srv_name" json:"srv_name" env:"SRV_NAME" default:"grpc" usage:"service label of SRV queries, the Kubernetes port name"`
 	// Interval is the time between lookups. The default is 15 seconds.
 	Interval time.Duration `yaml:"interval" json:"interval" env:"INTERVAL" default:"15s" usage:"time between DNS lookups"`
 	// Resolver defaults to net.DefaultResolver.
@@ -37,7 +42,8 @@ type DNSConfig struct {
 	Logger *slog.Logger `yaml:"-" json:"-"`
 }
 
-// Validate reports a port that is not a number from 1 to 65535 or a
+// Validate reports a port that is not a number from 1 to 65535, an SRV
+// name with characters other than letters, digits and hyphens, or a
 // negative interval, each named by its key, so that conf reports them as
 // fields such as dns.port. A missing Host is left to Watch.
 func (cfg DNSConfig) Validate() error {
@@ -46,6 +52,11 @@ func (cfg DNSConfig) Validate() error {
 		if n, err := strconv.ParseUint(cfg.Port, 10, 16); err != nil || n == 0 {
 			errs = append(errs, fieldError{"port", errors.New("must be a number from 1 to 65535")})
 		}
+	}
+	if strings.ContainsFunc(cfg.SRVName, func(r rune) bool {
+		return !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' || r == '-')
+	}) {
+		errs = append(errs, fieldError{"srv_name", errors.New("must contain only letters, digits and hyphens")})
 	}
 	if cfg.Interval < 0 {
 		errs = append(errs, fieldError{"interval", errors.New("must not be negative")})
@@ -68,6 +79,7 @@ type DNS struct {
 // NewDNS constructs a discoverer without making a DNS query.
 func NewDNS(cfg DNSConfig) *DNS {
 	cfg.Port = cmp.Or(cfg.Port, "9090")
+	cfg.SRVName = cmp.Or(cfg.SRVName, "grpc")
 	if cfg.Interval <= 0 {
 		cfg.Interval = 15 * time.Second
 	}
@@ -76,7 +88,8 @@ func NewDNS(cfg DNSConfig) *DNS {
 	return &DNS{cfg: cfg, resolver: cfg.Resolver}
 }
 
-// Watch publishes address-sorted snapshots. Transient lookup errors preserve
+// Watch publishes address-sorted snapshots. SRV records set each
+// instance's Weight; every target is used, whatever its priority. Transient lookup errors preserve
 // the last snapshot. A lookup that finds no records, such as an NXDOMAIN
 // answer for a headless Service scaled to zero, publishes an empty list.
 func (d *DNS) Watch(ctx context.Context, service string, update func([]Instance)) error {
@@ -87,12 +100,12 @@ func (d *DNS) Watch(ctx context.Context, service string, update func([]Instance)
 	if host == "" {
 		return errors.New("disc: DNS mapped service to an empty host")
 	}
-	var last fp.Option[[]string]
+	var last fp.Option[[]Instance]
 	failures := 0
 	for ctx.Err() == nil {
-		addrs, err := d.addresses(ctx, host)
+		items, err := d.instances(ctx, service, host)
 		if dnsErr, ok := errors.AsType[*net.DNSError](err); ok && dnsErr.IsNotFound {
-			addrs, err = nil, nil
+			items, err = nil, nil
 		}
 		if err != nil && ctx.Err() != nil {
 			break
@@ -109,13 +122,9 @@ func (d *DNS) Watch(ctx context.Context, service string, update func([]Instance)
 				d.cfg.Logger.InfoContext(ctx, "DNS lookup recovered", "host", host, "failures", failures)
 				failures = 0
 			}
-			addrs = coll.Uniq(addrs)
-			slices.Sort(addrs)
-			if previous, ok := last.Get(); !ok || !slices.Equal(previous, addrs) {
-				update(coll.Map(addrs, func(addr string) Instance {
-					return Instance{ID: addr, Service: service, Addr: addr}
-				}))
-				last = fp.Some(addrs)
+			if previous, ok := last.Get(); !ok || !slices.EqualFunc(previous, items, Instance.Equal) {
+				last = fp.Some(items)
+				update(slices.Clone(items))
 			}
 		}
 		select {
@@ -126,24 +135,36 @@ func (d *DNS) Watch(ctx context.Context, service string, update func([]Instance)
 	return ctx.Err()
 }
 
-func (d *DNS) addresses(ctx context.Context, host string) ([]string, error) {
+// instances returns the endpoints found for host, sorted by address and
+// without duplicates. An SRV target listed more than once keeps its largest
+// weight.
+func (d *DNS) instances(ctx context.Context, service, host string) ([]Instance, error) {
+	var items []Instance
 	if d.cfg.SRV {
-		_, records, err := d.resolver.LookupSRV(ctx, "grpc", "tcp", host)
+		_, records, err := d.resolver.LookupSRV(ctx, d.cfg.SRVName, "tcp", host)
 		if err != nil {
 			return nil, err
 		}
-		addrs := coll.From(records).FilterMap(func(record *net.SRV) (string, bool) {
+		items = slices.Collect(coll.From(records).FilterMap(func(record *net.SRV) (Instance, bool) {
 			if record.Target == "." {
-				return "", false
+				return Instance{}, false
 			}
-			return net.JoinHostPort(strings.TrimSuffix(record.Target, "."), strconv.Itoa(int(record.Port))), true
+			addr := net.JoinHostPort(strings.TrimSuffix(record.Target, "."), strconv.Itoa(int(record.Port)))
+			return Instance{ID: addr, Service: service, Addr: addr, Weight: uint32(record.Weight)}, true
+		}).Iter())
+	} else {
+		hosts, err := d.resolver.LookupHost(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		items = coll.Map(hosts, func(host string) Instance {
+			addr := net.JoinHostPort(host, d.cfg.Port)
+			return Instance{ID: addr, Service: service, Addr: addr}
 		})
-		return slices.Collect(addrs.Iter()), nil
 	}
-	hosts, err := d.resolver.LookupHost(ctx, host)
-	if err != nil {
-		return nil, err
-	}
-	addrs := coll.From(hosts).Map(func(host string) string { return net.JoinHostPort(host, d.cfg.Port) })
-	return slices.Collect(addrs.Iter()), nil
+	// Sort duplicates heaviest first, so that Compact keeps the largest weight.
+	slices.SortFunc(items, func(a, b Instance) int {
+		return cmp.Or(strings.Compare(a.Addr, b.Addr), cmp.Compare(b.Weight, a.Weight))
+	})
+	return slices.CompactFunc(items, func(a, b Instance) bool { return a.Addr == b.Addr }), nil
 }

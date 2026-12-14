@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -122,7 +123,7 @@ func TestWatch(t *testing.T) {
 			return
 		}
 		w.Header().Set("X-Consul-Index", []string{"12", "", "8", "0"}[n-1])
-		fmt.Fprint(w, `[{"Service":{"ID":"two","Address":"node","Port":80}},{"Node":{"Address":"::1"},"Service":{"ID":"one","Port":90,"Meta":{"zone":"west"}}}]`)
+		fmt.Fprint(w, `[{"Node":{"Meta":{"zone":"east"}},"Service":{"ID":"two","Address":"node","Port":80,"Weights":{"Passing":5,"Warning":1}}},{"Node":{"Address":"::1","Meta":{"zone":"east"}},"Service":{"ID":"one","Port":90,"Meta":{"zone":"west"}}}]`)
 	}))
 	defer srv.Close()
 	c, err := New(Config{Addr: srv.URL, Datacenter: "west"})
@@ -133,7 +134,8 @@ func TestWatch(t *testing.T) {
 	err = c.Watch(ctx, "orders", func(items []disc.Instance) {
 		updates++
 		if updates == 1 {
-			if len(items) != 2 || items[0].Service != "orders" || items[0].ID != "one" || items[0].Addr != "[::1]:90" || items[0].Meta["zone"] != "west" {
+			if len(items) != 2 || items[0].Service != "orders" || items[0].ID != "one" || items[0].Addr != "[::1]:90" || items[0].Meta["zone"] != "west" ||
+				items[0].Zone != "west" || items[0].Weight != 0 || items[1].Zone != "east" || items[1].Weight != 5 {
 				t.Error(items)
 				return
 			}
@@ -402,5 +404,37 @@ func TestConfigValidate(t *testing.T) {
 	}
 	if c, _ := New(Config{Addr: "https://consul:8501/"}); c.cfg.Addr != "https://consul:8501" {
 		t.Fatal(c.cfg.Addr)
+	}
+}
+
+// Weight and Zone travel as Consul weights and service metadata, without
+// changing the caller's Meta.
+func TestRegisterWeightZone(t *testing.T) {
+	for _, tt := range []struct {
+		inst    disc.Instance
+		meta    map[string]string
+		weights *weights
+	}{
+		{disc.Instance{ID: "a", Service: "orders", Addr: "host:1"}, nil, nil},
+		{disc.Instance{ID: "a", Service: "orders", Addr: "host:1", Weight: 7, Zone: "west"}, map[string]string{"az": "west"}, &weights{7, 1}},
+		{disc.Instance{ID: "a", Service: "orders", Addr: "host:1", Zone: "west", Meta: map[string]string{"v": "2"}}, map[string]string{"az": "west", "v": "2"}, nil},
+	} {
+		var body registerBody
+		c, _ := New(Config{ZoneMeta: "az", Client: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/v1/agent/service/register" {
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+			}
+			return httptest.NewRecorder().Result(), nil
+		})}})
+		reg, err := c.Register(t.Context(), tt.inst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg.Deregister(t.Context())
+		if !maps.Equal(body.Meta, tt.meta) || (body.Weights == nil) != (tt.weights == nil) || (tt.weights != nil && *body.Weights != *tt.weights) || len(tt.inst.Meta) > 1 {
+			t.Errorf("%+v: %+v", tt.inst, body)
+		}
 	}
 }

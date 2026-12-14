@@ -35,9 +35,9 @@ func (l lookup) LookupSRV(_ context.Context, service, proto, host string) (strin
 	case 2:
 		return "", nil, nil
 	case 3:
-		return "", []*net.SRV{{Target: "two.", Port: 8002}, {Target: "one.", Port: 8001}, {Target: "."}}, nil
+		return "", []*net.SRV{{Target: "two.", Port: 8002, Weight: 10}, {Target: "one.", Port: 8001, Weight: 5}, {Target: "two.", Port: 8002, Weight: 30}, {Target: "."}}, nil
 	default:
-		return "", []*net.SRV{{Target: "one.", Port: 8001}, {Target: "two.", Port: 8002}}, nil
+		return "", []*net.SRV{{Target: "one.", Port: 8001, Weight: 5}, {Target: "two.", Port: 8002, Weight: 30}}, nil
 	}
 }
 
@@ -45,13 +45,13 @@ func TestDNSWatch(t *testing.T) {
 	for _, srv := range []bool{false, true} {
 		mode, query := "host", "orders.local"
 		if srv {
-			mode, query = "srv", "grpc.tcp.orders.local"
+			mode, query = "srv", "http.tcp.orders.local"
 		}
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				d := NewDNS(DNSConfig{Host: func(s string) string { return s + ".local" }, SRV: srv})
+				d := NewDNS(DNSConfig{Host: func(s string) string { return s + ".local" }, SRV: srv, SRVName: "http"})
 				start := time.Now()
 				calls := 0
 				d.resolver = lookup{set: func(q string) int {
@@ -69,13 +69,13 @@ func TestDNSWatch(t *testing.T) {
 				if err != context.Canceled || calls != 6 || len(updates) != 2 || len(updates[0]) != 0 {
 					t.Fatal(err, calls, updates)
 				}
-				addrs := []string{"127.0.0.1:9090", "[::1]:9090"}
+				addrs, weights := []string{"127.0.0.1:9090", "[::1]:9090"}, []uint32{0, 0}
 				if srv {
-					addrs = []string{"one:8001", "two:8002"}
+					addrs, weights = []string{"one:8001", "two:8002"}, []uint32{5, 30}
 				}
 				var want []Instance
-				for _, addr := range addrs {
-					want = append(want, Instance{ID: addr, Addr: addr, Service: "orders"})
+				for i, addr := range addrs {
+					want = append(want, Instance{ID: addr, Addr: addr, Service: "orders", Weight: weights[i]})
 				}
 				if !reflect.DeepEqual(updates[1], want) {
 					t.Fatal(updates)
@@ -164,6 +164,8 @@ func TestDNSConfigValidate(t *testing.T) {
 		{DNSConfig{Port: "0"}, []string{"port"}},
 		{DNSConfig{Port: "http", Interval: -1}, []string{"port", "interval"}},
 		{DNSConfig{Port: "70000"}, []string{"port"}},
+		{DNSConfig{SRVName: "grpc-web"}, nil},
+		{DNSConfig{SRVName: "_grpc._tcp", Interval: -1}, []string{"srv_name", "interval"}},
 	} {
 		var fields []string
 		if err := tt.cfg.Validate(); err != nil {

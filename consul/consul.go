@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -29,7 +30,7 @@ import (
 // github.com/luminyra/conf and YAML or JSON decoders fill it; nest it in a
 // service's configuration under env:"CONSUL" to read CONSUL_ADDR,
 // CONSUL_TOKEN, CONSUL_DATACENTER, CONSUL_TTL, CONSUL_DEREGISTER_AFTER and
-// CONSUL_WAIT_TIME, with the program's prefix when it has one. The keys
+// CONSUL_WAIT_TIME and CONSUL_ZONE_META, with the program's prefix when it has one. The keys
 // match those of github.com/luminyra/conf/consul.KVConfig. Client and
 // Logger are set in code.
 type Config struct {
@@ -50,6 +51,12 @@ type Config struct {
 	// to fit within Client.Timeout when that is set. It has no default tag,
 	// so that zero keeps that adjustment.
 	WaitTime time.Duration `yaml:"wait_time" json:"wait_time" env:"WAIT_TIME" usage:"wait of blocking discovery queries; zero for 5m, shortened to fit the client timeout"`
+	// ZoneMeta is the metadata key that carries an instance's zone, since
+	// Consul has none of its own. Register writes Instance.Zone under it in
+	// the service metadata; discovery reads the service metadata, then the
+	// node metadata, so that a zone set once per agent node applies to all
+	// its services. The default is "zone".
+	ZoneMeta string `yaml:"zone_meta" json:"zone_meta" env:"ZONE_META" default:"zone" usage:"service or node metadata key of an instance's zone"`
 	// Client sends agent requests, including blocking discovery queries. A
 	// copy is used that does not follow redirects, so the ACL token never
 	// reaches another host. Its Timeout, when set, must leave room for
@@ -128,6 +135,7 @@ func New(cfg Config) (*Consul, error) {
 	cfg.Addr, _ = agentURL(cfg.Addr)
 	cfg.TTL = cmp.Or(cfg.TTL, 15*time.Second)
 	cfg.DeregisterAfter = cmp.Or(cfg.DeregisterAfter, time.Minute)
+	cfg.ZoneMeta = cmp.Or(cfg.ZoneMeta, "zone")
 	client := *cmp.Or(cfg.Client, http.DefaultClient)
 	// Redirects can cross trust boundaries. Never forward an ACL token to another agent.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -170,9 +178,20 @@ type service struct {
 	Port int
 	// Meta carries the registered instance metadata.
 	Meta map[string]string
+	// Weights carries the instance's DNS and balancing weights.
+	Weights *weights `json:",omitempty"`
+}
+type weights struct {
+	// Passing weighs an instance whose checks pass.
+	Passing int
+	// Warning weighs an instance with a warning check.
+	Warning int
 }
 type healthEntry struct {
-	Node    struct{ Address string }
+	Node struct {
+		Address string
+		Meta    map[string]string
+	}
 	Service service
 }
 type registerBody struct {
@@ -188,6 +207,8 @@ type registerBody struct {
 	Meta map[string]string
 	// Check configures the TTL health check for this instance.
 	Check check
+	// Weights publishes a set Instance.Weight; Consul's default is 1.
+	Weights *weights `json:",omitempty"`
 }
 
 // queryTimeout is the most a blocking query with the given wait may take.
@@ -242,7 +263,8 @@ func (c *Consul) request(ctx context.Context, method, path string, body []byte, 
 }
 
 // Register installs a passing TTL check and starts renewing it independently
-// of ctx. The returned registration owns the renewal loop. When the request
+// of ctx. A set Weight becomes the service's passing weight, and a set Zone
+// is added to its metadata under Config.ZoneMeta. The returned registration owns the renewal loop. When the request
 // fails without an answer from the agent, as when ctx ends first, the agent
 // may still have registered the instance, so Register deregisters it on a
 // best-effort basis, within two seconds, before returning the error.
@@ -252,8 +274,19 @@ func (c *Consul) Register(ctx context.Context, inst disc.Instance) (disc.Registr
 	if err != nil || portErr != nil || host == "" || port == 0 || inst.ID == "" || inst.Service == "" {
 		return nil, errors.New("consul: registration requires an ID, service and host:port")
 	}
-	b := registerBody{ID: inst.ID, Name: inst.Service, Address: host, Port: int(port), Meta: inst.Meta,
+	meta := inst.Meta
+	if inst.Zone != "" {
+		meta = maps.Clone(meta)
+		if meta == nil {
+			meta = make(map[string]string, 1)
+		}
+		meta[c.cfg.ZoneMeta] = inst.Zone
+	}
+	b := registerBody{ID: inst.ID, Name: inst.Service, Address: host, Port: int(port), Meta: meta,
 		Check: check{TTL: c.cfg.TTL.String(), DeregisterCriticalServiceAfter: c.cfg.DeregisterAfter.String(), Status: "passing"}}
+	if inst.Weight > 0 {
+		b.Weights = &weights{Passing: int(inst.Weight), Warning: 1}
+	}
 	body, _ := json.Marshal(b)
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -336,7 +369,9 @@ func (r *registration) Deregister(ctx context.Context) error {
 }
 
 // Watch issues blocking health queries and retains the last good snapshot
-// across transient failures. A regressing Consul index starts a fresh query.
+// across transient failures. Each instance's Weight is its passing weight
+// and its Zone comes from the service or node metadata under
+// Config.ZoneMeta. A regressing Consul index starts a fresh query.
 func (c *Consul) Watch(ctx context.Context, name string, update func([]disc.Instance)) error {
 	if name == "" {
 		return errors.New("consul: service name is required")
@@ -387,10 +422,15 @@ func (c *Consul) Watch(ctx context.Context, name string, update func([]disc.Inst
 		}
 		items := coll.Map(entries, func(entry healthEntry) disc.Instance {
 			s := entry.Service
-			return disc.Instance{ID: s.ID, Service: name, Addr: net.JoinHostPort(cmp.Or(s.Address, entry.Node.Address), strconv.Itoa(s.Port)), Meta: s.Meta}
+			inst := disc.Instance{ID: s.ID, Service: name, Addr: net.JoinHostPort(cmp.Or(s.Address, entry.Node.Address), strconv.Itoa(s.Port)),
+				Zone: cmp.Or(s.Meta[c.cfg.ZoneMeta], entry.Node.Meta[c.cfg.ZoneMeta]), Meta: s.Meta}
+			if s.Weights != nil && s.Weights.Passing > 0 {
+				inst.Weight = uint32(min(int64(s.Weights.Passing), math.MaxUint32))
+			}
+			return inst
 		})
 		slices.SortFunc(items, func(a, b disc.Instance) int { return strings.Compare(a.ID, b.ID) })
-		if first || !slices.EqualFunc(last, items, func(a, b disc.Instance) bool { return a.ID == b.ID && a.Addr == b.Addr && maps.Equal(a.Meta, b.Meta) }) {
+		if first || !slices.EqualFunc(last, items, disc.Instance.Equal) {
 			// Save an independent snapshot before invoking application code.
 			last = slices.Clone(items)
 			for i := range last {

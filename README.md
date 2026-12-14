@@ -2,7 +2,7 @@
 
 # disc
 
-Discover gRPC service instances and publish endpoints while a service is ready. The root package works with Go 1.27 and later.
+Discover service instances and publish endpoints while a service is ready. Snapshots feed gRPC resolvers and HTTP load balancers alike. The root package works with Go 1.27 and later.
 
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/disc/cover.webp" alt="A compass rests on a map with a dotted route leading to a pin." width="640"></p>
 
@@ -16,7 +16,37 @@ directory.Set("inventory.v1.InventoryService", disc.Instance{Addr: "inventory-b:
 
 <p align="center"><a href="https://images.luminyra.dev/luminyra/github/disc/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/disc/demo.webp" alt="A ready instance registers its address. A client watches the list of endpoints and picks one to connect to." width="760"></a></p>
 
-A `Discoverer.Watch` callback receives the complete instance list, including an initial snapshot and an empty list when the last instance disappears. It must return promptly. Temporary backend failures preserve the last known list. For Kubernetes headless Services, use `NewDNS` with a `Host` mapping from the protobuf service name to the Kubernetes DNS name. A/AAAA mode supplies port 9090 by default. SRV mode uses the ports published in DNS. A name without records publishes an empty list. Persistent lookup failures are logged at Warn.
+A `Discoverer.Watch` callback receives the complete instance list, including an initial snapshot and an empty list when the last instance disappears. It must return promptly. Temporary backend failures preserve the last known list.
+
+An `Instance` has an `Addr`, the host:port a client dials, whether it serves gRPC, HTTP or plain TCP; backends that know the protocol, such as a Kubernetes port's `appProtocol`, record it in `Meta` under `disc.MetaProtocol`. `Weight` is the instance's relative share of traffic (zero means unset; `EffectiveWeight` returns 1 for it) and `Zone` its locality, for balancers that prefer nearby endpoints. `Instance.Equal` compares every field, for consumers that diff snapshots.
+
+| Backend | Weight | Zone |
+| --- | --- | --- |
+| `Static` | as given to `NewStatic` or `Set` | as given |
+| `DNS` | SRV record weight | none |
+| `consul` | the service's passing weight | service metadata, then node metadata, under `Config.ZoneMeta` (default `zone`) |
+| `k8s` | none | the endpoint's `zone` |
+
+For Kubernetes headless Services, use `NewDNS` with a `Host` mapping from the service name to the Kubernetes DNS name, or the `k8s` backend below, which also sees readiness and zones. A/AAAA mode supplies port 9090 by default. SRV mode uses the ports and weights published in DNS for `_<SRVName>._tcp`, where `SRVName` is the Kubernetes port name, `grpc` by default. A name without records publishes an empty list. Persistent lookup failures are logged at Warn.
+
+## Feed an HTTP load balancer
+
+`Follow` keeps a watch running: when `Watch` returns before the context ends, it waits a backoff delay (at most 30 seconds unless `FollowConfig.Retry.MaxDelay` says otherwise), logs the failure at Warn, calls `FollowConfig.OnError` and watches again. The first snapshot after a restart is skipped when it equals the last one delivered, so the pool is rebuilt only on real changes. Swap each snapshot in atomically and the request path never takes a lock:
+
+```go
+var pool atomic.Pointer[[]disc.Instance]
+go disc.Follow(ctx, discoverer, "catalog", disc.FollowConfig{}, func(instances []disc.Instance) {
+	pool.Store(&instances) // the callback owns the slice
+})
+```
+
+`Snapshots` returns the same stream as an iterator. The loop body runs in the watch's goroutine, so it must return promptly; `break` stops the watch.
+
+```go
+for instances := range disc.Snapshots(ctx, discoverer, "catalog", disc.FollowConfig{}) {
+	balancer.Update(instances)
+}
+```
 
 ## Publish a ready endpoint
 
@@ -59,12 +89,71 @@ If `Addr` fails, the announcer logs the error and stays unready until the next `
 
 ### Configuration
 
-`AnnouncerConfig`, `DNSConfig` and `consul.Config` carry `yaml`, `json`, `env`, `default`, `secret` and `usage` tags for github.com/luminyra/conf, and each has a `Validate` method that names the offending key. Fields that hold functions, clients, resolvers or loggers are set in code. Nested under `env:"CONSUL"`, `consul.Config` reads `CONSUL_ADDR`, `CONSUL_TOKEN` (secret), `CONSUL_DATACENTER`, `CONSUL_TTL`, `CONSUL_DEREGISTER_AFTER` and `CONSUL_WAIT_TIME`, with the same `addr` and `token` keys as `conf/consul.KVConfig`.
+`AnnouncerConfig`, `DNSConfig`, `consul.Config` and `k8s.Config` carry `yaml`, `json`, `env`, `default`, `secret` and `usage` tags for github.com/luminyra/conf, and each has a `Validate` method that names the offending key. Fields that hold functions, clients, resolvers or loggers are set in code. Nested under `env:"DNS"`, `DNSConfig` reads `DNS_PORT`, `DNS_SRV`, `DNS_SRV_NAME` and `DNS_INTERVAL`. Nested under `env:"CONSUL"`, `consul.Config` reads `CONSUL_ADDR`, `CONSUL_TOKEN` (secret), `CONSUL_DATACENTER`, `CONSUL_TTL`, `CONSUL_DEREGISTER_AFTER`, `CONSUL_WAIT_TIME` and `CONSUL_ZONE_META`, with the same `addr` and `token` keys as `conf/consul.KVConfig`. Nested under `env:"K8S"`, `k8s.Config` reads `K8S_HOST`, `K8S_NAMESPACE`, `K8S_PORT`, `K8S_TOKEN_FILE`, `K8S_CA_FILE` and `K8S_WATCH_TIMEOUT`.
 
 ## Registry backends
 
-- `github.com/luminyra/disc/consul` uses the Consul agent HTTP API. Registration installs a passing TTL check, renews it every third of its TTL, and expires the lease after a full TTL without a successful renewal. Discovery uses blocking health queries of `WaitTime` (five minutes by default, shortened to fit a `Client.Timeout`), each with a deadline just past the wait, and logs persistent failures at Warn. Requests do not follow redirects, so the ACL token stays with the agent, and agent errors include the reason Consul gives.
+- `github.com/luminyra/disc/consul` uses the Consul agent HTTP API. Registration installs a passing TTL check, renews it every third of its TTL, and expires the lease after a full TTL without a successful renewal; a set `Weight` becomes the passing weight and a set `Zone` is written to the service metadata under `ZoneMeta`. Discovery uses blocking health queries of `WaitTime` (five minutes by default, shortened to fit a `Client.Timeout`), each with a deadline just past the wait, and logs persistent failures at Warn. Requests do not follow redirects, so the ACL token stays with the agent, and agent errors include the reason Consul gives.
+- `github.com/luminyra/disc/k8s` watches the EndpointSlices of a Kubernetes Service through the API server, with the standard library only (no client-go). It is a discoverer; Kubernetes itself registers Pods.
 
 The Consul module requires `coll` v0.1.0.
+
+## Discover from Kubernetes EndpointSlices
+
+Inside a pod, the zero `k8s.Config` finds the API server from `KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT`, and reads the namespace, token and CA bundle that Kubernetes mounts for the pod's service account. `Port` names the Service port to dial; it can be left empty for a single-port Service. `Name` maps a discovered name, such as a protobuf service name, to the Kubernetes Service name.
+
+```go
+discoverer, err := k8s.New(k8s.Config{
+	Port: "grpc",
+	// orders.v1.OrderService is served by the Service named orders.
+	Name: func(service string) string { name, _, _ := strings.Cut(service, "."); return name },
+})
+conn, err := rpc.Dial("disc:///orders.v1.OrderService", rpc.ClientOptions{Discoverer: discoverer})
+```
+
+The service account needs `list` and `watch` on `endpointslices` in the `discovery.k8s.io` group:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: endpointslice-reader}
+rules:
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [list, watch]
+```
+
+Each instance has the endpoint's first address and the selected port as `Addr` and `ID`, the endpoint's `zone` as `Zone`, and in `Meta` the port's `appProtocol` (`disc.MetaProtocol`), the Pod (`k8s.MetaPod`), the node (`k8s.MetaNode`) and the topology-aware routing hints (`k8s.MetaZoneHints`, comma-separated). Outside a cluster, set `Host`, for example to `http://127.0.0.1:8001` behind `kubectl proxy`; a missing service account token then means no `Authorization` header.
+
+### How it works
+
+`Watch` lists the slices labelled `kubernetes.io/service-name=<name>`, publishes their endpoints, and opens a watch from the list's `resourceVersion` with bookmarks enabled. Each `ADDED`, `MODIFIED` or `DELETED` event updates the slice set and publishes the result when it changed; a `BOOKMARK` only advances the resource version. When the server ends a watch after `WatchTimeout` (five minutes), `Watch` reopens it from the last version seen. When the version has expired, as a `410 Gone` response or an `ERROR` event with code 410, it lists again. Each watch request has a deadline two seconds past `WatchTimeout`, so a half-open connection does not stall discovery.
+
+An endpoint counts when its `ready` condition is true or unset. While no endpoint is ready, the ones that are `terminating` but still `serving` are published instead, as kube-proxy does, so that a rollout that briefly leaves no ready Pod does not empty the pool. An address that two slices list, as while a slice is replaced, appears once. Ports must be TCP.
+
+The token file is read before every request, so a rotated projected token is used without a restart. Requests do not follow redirects, so the token stays with the API server. Transient failures keep the last snapshot and are retried with backoff up to five seconds; the first failure and every tenth are logged at Warn and the recovery at Info. A `400`, `401`, `403` or `404` answer, such as missing RBAC permissions, ends `Watch` with the server's message; `Follow` or the gRPC resolver retries it.
+
+## API at a glance
+
+| API | Purpose |
+| --- | --- |
+| `Instance{ID, Service, Addr, Weight, Zone, Meta}` | one endpoint; `Equal`, `EffectiveWeight` |
+| `Discoverer.Watch(ctx, service, update)` | complete snapshots until ctx ends |
+| `Follow(ctx, d, service, FollowConfig, update)` | Watch, restarted with backoff, without repeated snapshots |
+| `Snapshots(ctx, d, service, FollowConfig) iter.Seq[[]Instance]` | Follow as a range loop |
+| `NewStatic(...Instance)`, `Static.Set` | in-process directory |
+| `NewDNS(DNSConfig)` | A/AAAA or SRV polling |
+| `NewAnnouncer(Registrar, Instance, AnnouncerConfig)` | register while ready |
+| `consul.New(consul.Config)` | Consul registrar and discoverer |
+| `k8s.New(k8s.Config)` | Kubernetes EndpointSlice discoverer |
+
+## Performance
+
+Discovery work happens per change, never per request: a consumer swaps in a new snapshot and its request path reads it. Apple M4, Go 1.27.3:
+
+| Benchmark | Time | Allocations |
+| --- | --- | --- |
+| `k8s.BenchmarkDecodeEvent`, one `MODIFIED` event for a full slice (100 endpoints) | 107 µs (164 MB/s) | 915 allocs, 61 KB |
+| `k8s.BenchmarkInstances`, snapshot of three full slices (300 endpoints) | 54 µs | 910 allocs, 130 KB |
 
 Run `make check` for the local checks and `make integration` to exercise registry backends in Docker.

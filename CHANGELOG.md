@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### Added
+
+- `Instance.Weight` (relative share of traffic; zero means unset, which `Instance.EffectiveWeight` reports as 1) and `Instance.Zone` (locality). `Static` publishes them as given, `DNS` sets `Weight` from SRV records, and the consul and k8s backends fill them as described below.
+- `Instance.Equal` compares every field, including `Weight`, `Zone` and `Meta`. `Static.Set`, `DNS` and consul use it to suppress unchanged snapshots, so a change of weight or zone alone is now published.
+- `MetaProtocol`, the `Meta` key under which a backend records the application protocol of `Addr`, such as a Kubernetes port's `appProtocol`.
+- `Follow(ctx, d, service, FollowConfig, update)` keeps a `Discoverer.Watch` running for consumers other than the gRPC resolver, such as an HTTP load balancer: it restarts a watch that returns before ctx ends after a `resil.Retry` backoff (30 seconds at most by default), logs the failure at Warn, calls `FollowConfig.OnError`, and skips the first snapshot after a restart when it equals the last one delivered. `Snapshots(ctx, d, service, FollowConfig) iter.Seq[[]Instance]` offers the same stream as a range loop.
+- `DNSConfig.SRVName` (`srv_name`, `DNS_SRV_NAME`) sets the service label of SRV queries, such as `http` for `_http._tcp` records of a Kubernetes port named http. The default stays `grpc`.
+- consul: `Register` publishes a set `Instance.Weight` as the service's passing weight and a set `Instance.Zone` in its metadata under the new `Config.ZoneMeta` (`zone_meta`, `CONSUL_ZONE_META`, default `zone`). `Watch` sets `Weight` from the passing weight and `Zone` from the service metadata, then the node metadata, under that key.
+- k8s: a new `github.com/luminyra/disc/k8s` module discovers the endpoints of a Kubernetes Service from its `discovery.k8s.io/v1` EndpointSlices, with the standard library only. `New(Config)` uses the in-cluster address, namespace, CA bundle and service account token by default; the token is re-read before every request. `Watch` lists and then watches the slices labelled `kubernetes.io/service-name`, resumes from the last resource version including bookmarks, lists again on `410 Gone`, publishes ready endpoints (or serving terminating ones while none is ready), selects the port by `Config.Port`, and sets `Zone`, `MetaProtocol`, `MetaPod`, `MetaNode` and `MetaZoneHints`.
+
+### Changed
+
+- **Behavior change:** the `Announcer`'s default instance ID ends with the process ID, `<service>-<hostname>-<port>-<pid>`, so two processes on one host and port, such as the generations of a srv binary upgrade, register separately and the old one withdrawing no longer removes the new one. A restarted process registers under a new ID; Consul removes the old one after `deregister_after`.
+- **The documentation no longer ties `Instance.Addr` to gRPC**: it is the host:port a client dials, whatever the protocol, and `Instance.Service` may be any discovery name, such as a Kubernetes Service name. The zone moves from a `Meta` convention to `Instance.Zone`; consul keeps it in `Meta` too.
+- `DNS` keeps the largest weight when an SRV target is listed more than once.
+
 ## [0.2.0] - 2026-12-14
 
 Released as `v0.2.0` and `consul/v0.2.0`.

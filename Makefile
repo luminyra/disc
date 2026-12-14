@@ -1,6 +1,6 @@
 GO ?= go
 COVER_MIN ?= 95
-MODULES := . examples/announce consul
+MODULES := . examples/announce consul k8s
 export GOWORK := off
 
 .DEFAULT_GOAL := help

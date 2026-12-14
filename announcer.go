@@ -102,7 +102,7 @@ func NewAnnouncer(r Registrar, inst Instance, cfg AnnouncerConfig) *Announcer {
 }
 
 // Start validates the instance and starts readiness processing without contacting
-// the registry. An empty instance ID becomes "<service>-<hostname>-<port>".
+// the registry. An empty instance ID becomes "<service>-<hostname>-<port>-<pid>".
 // The address must name a reachable host: a wildcard such as 0.0.0.0 or [::],
 // as a listener bound to all interfaces reports, is rejected. An address
 // from AnnouncerConfig.Addr is checked the same way when it is first
@@ -154,7 +154,10 @@ func (a *Announcer) complete(addr string) (Instance, error) {
 		if err != nil {
 			return Instance{}, err
 		}
-		inst.ID = inst.Service + "-" + name + "-" + port
+		// The process ID keeps two processes on one host and port apart,
+		// such as the generations of a srv binary upgrade, so that the old
+		// one withdrawing does not remove the new one.
+		inst.ID = inst.Service + "-" + name + "-" + port + "-" + strconv.Itoa(os.Getpid())
 	}
 	return inst, nil
 }

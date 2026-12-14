@@ -2,7 +2,6 @@ package disc
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"sync"
 )
@@ -41,8 +40,9 @@ func (s *Static) current(service string) *snapshot {
 	return s.services[service]
 }
 
-// Set replaces a service's instances and wakes all its watchers.
-// Set(service) publishes an empty list.
+// Set replaces a service's instances and wakes all its watchers. Each
+// instance's Weight, Zone and Meta are published as given; Service is set
+// to service. Set(service) publishes an empty list.
 func (s *Static) Set(service string, instances ...Instance) {
 	instances = cloneInstances(instances)
 	for i := range instances {
@@ -51,9 +51,7 @@ func (s *Static) Set(service string, instances ...Instance) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current := s.current(service)
-	if slices.EqualFunc(current.instances, instances, func(a, b Instance) bool {
-		return a.ID == b.ID && a.Service == b.Service && a.Addr == b.Addr && maps.Equal(a.Meta, b.Meta)
-	}) {
+	if slices.EqualFunc(current.instances, instances, Instance.Equal) {
 		return
 	}
 	next := &snapshot{instances: instances, changed: make(chan struct{})}

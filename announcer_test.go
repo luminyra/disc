@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -96,7 +97,7 @@ func TestAnnouncerRetryAndLoss(t *testing.T) {
 		inst := Instance{Service: "orders", Addr: "node:9090", Meta: map[string]string{"zone": "west"}}
 		reg := registerFunc(func(ctx context.Context, got Instance) (Registration, error) {
 			attempts.Add(1)
-			if got.ID != "orders-"+host+"-9090" || got.Meta["zone"] != "west" {
+			if got.ID != "orders-"+host+"-9090-"+strconv.Itoa(os.Getpid()) || got.Meta["zone"] != "west" {
 				t.Error(got)
 			}
 			if attempts.Load() == 1 {
@@ -330,7 +331,7 @@ func TestAnnouncerLateAddress(t *testing.T) {
 	a.SetReady(true)
 	a.SetReady(false)
 	a.SetReady(true)
-	if calls != 3 || len(registered) != 2 || registered[1].Addr != registered[0].Addr || registered[0].Addr != "10.0.0.5:4321" || registered[0].ID != "orders-"+host+"-4321" {
+	if calls != 3 || len(registered) != 2 || registered[1].Addr != registered[0].Addr || registered[0].Addr != "10.0.0.5:4321" || registered[0].ID != "orders-"+host+"-4321-"+strconv.Itoa(os.Getpid()) {
 		t.Fatal(calls, registered)
 	}
 	if err := a.Shutdown(t.Context()); err != nil {
