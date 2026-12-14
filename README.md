@@ -1,10 +1,10 @@
-<img align="right" src="https://images.luminyra.dev/luminyra/github/disc/logo.webp" alt="A brass compass with a coral and teal needle." width="96" height="96">
+<img align="right" src="https://images.luminyra.dev/luminyra/github/disc/logo-v4.webp" alt="A compass with a red needle." width="96" height="96">
 
 # disc
 
 Discover service instances and publish endpoints while a service is ready. Snapshots feed gRPC resolvers and HTTP load balancers alike. The root package works with Go 1.27 and later.
 
-<p align="center"><img src="https://images.luminyra.dev/luminyra/github/disc/cover.webp" alt="A compass rests on a map with a dotted route leading to a pin." width="640"></p>
+<p align="center"><img src="https://images.luminyra.dev/luminyra/github/disc/cover-v4.webp" alt="A compass rose and a dotted path cross a paper map." width="640"></p>
 
 ```go
 directory := disc.NewStatic(disc.Instance{
@@ -14,7 +14,7 @@ directory := disc.NewStatic(disc.Instance{
 directory.Set("inventory.v1.InventoryService", disc.Instance{Addr: "inventory-b:9090"})
 ```
 
-<p align="center"><a href="https://images.luminyra.dev/luminyra/github/disc/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/disc/demo.webp" alt="A ready instance registers its address. A client watches the list of endpoints and picks one to connect to." width="760"></a></p>
+<p align="center"><a href="https://images.luminyra.dev/luminyra/github/disc/demo-v4.webp"><img src="https://images.luminyra.dev/luminyra/github/disc/demo-v4.webp" alt="When node B withdraws its registration, the watcher gets a new snapshot containing only node A." width="760"></a></p>
 
 A `Discoverer.Watch` callback receives the complete instance list, including an initial snapshot and an empty list when the last instance disappears. It must return promptly. Temporary backend failures preserve the last known list.
 
