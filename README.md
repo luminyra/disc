@@ -100,6 +100,8 @@ The Consul module requires `coll` v0.1.0.
 
 ## Discover from Kubernetes EndpointSlices
 
+When a watch closes normally, the next watch starts at least 100 ms after the previous one began.
+
 Inside a pod, the zero `k8s.Config` finds the API server from `KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT`, and reads the namespace, token and CA bundle that Kubernetes mounts for the pod's service account. `Port` names the Service port to dial; it can be left empty for a single-port Service. `Name` maps a discovered name, such as a protobuf service name, to the Kubernetes Service name.
 
 ```go

@@ -404,3 +404,30 @@ func TestTokenFile(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWatchEOFSpacing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		start := time.Now()
+		count := 0
+		k, err := New(Config{Host: "http://api", Client: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			w := httptest.NewRecorder()
+			if !r.URL.Query().Has("watch") {
+				io.WriteString(w, list("7", sliceA))
+			} else {
+				count++
+				if count == 3 {
+					cancel()
+				}
+			}
+			return w.Result(), nil
+		})}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := k.Watch(ctx, "orders", func([]disc.Instance) {}); err != context.Canceled || time.Since(start) < 200*time.Millisecond {
+			t.Fatalf("reopened after %v: %v", time.Since(start), err)
+		}
+	})
+}

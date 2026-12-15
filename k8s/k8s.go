@@ -294,7 +294,17 @@ func (k *Kubernetes) Watch(ctx context.Context, service string, update func([]di
 		if w.version == "" {
 			err = w.list(ctx)
 		} else {
+			start := time.Now()
 			err = w.watch(ctx)
+			// Proxies may close a successful watch immediately. Avoid a hot
+			// reconnect loop without delaying normal long-lived watches.
+			if delay := 100*time.Millisecond - time.Since(start); err == nil && delay > 0 {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(delay):
+				}
+			}
 		}
 		if w.answered && failures > 0 {
 			k.cfg.Logger.InfoContext(ctx, "Kubernetes discovery recovered", "service", name, "failures", failures)

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Pace Kubernetes watch reconnections after a successful but short-lived stream.
+
 ## [0.3.0] - 2026-12-14
 
 Released as `v0.3.0`, `consul/v0.3.0` and `k8s/v0.1.0`.
