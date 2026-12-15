@@ -17,7 +17,7 @@ import (
 )
 
 // AnnouncerConfig controls registration timeouts and retry delays. Its tags
-// let github.com/luminyra/conf and YAML or JSON decoders fill Timeout; nest
+// let github.com/luminyra/conf and TOML or JSON decoders fill Timeout; nest
 // it in a service's configuration under env:"ANNOUNCE" to read
 // ANNOUNCE_TIMEOUT. Retry, Logger and Addr are set in code.
 type AnnouncerConfig struct {
@@ -25,20 +25,20 @@ type AnnouncerConfig struct {
 	// seconds. It is also the most SetReady waits, so a SetReady(false)
 	// that withdraws the instance returns within Timeout; give the
 	// lifecycle's readiness withdrawal at least this long.
-	Timeout time.Duration `yaml:"timeout" json:"timeout" env:"TIMEOUT" default:"5s" usage:"time limit of each registration or withdrawal"`
+	Timeout time.Duration `toml:"timeout" json:"timeout" env:"TIMEOUT" default:"5s" usage:"time limit of each registration or withdrawal"`
 	// Retry supplies backoff delays after failures and lost registrations.
 	// A zero MaxDelay means 30 seconds, so that an instance registers soon
 	// after a long registry outage ends.
-	Retry resil.Retry `yaml:"-" json:"-"`
+	Retry resil.Retry `toml:"-" json:"-"`
 	// Logger receives registration failures and losses at Warn level.
-	Logger *slog.Logger `yaml:"-" json:"-"`
+	Logger *slog.Logger `toml:"-" json:"-"`
 	// Addr, when set, returns the host:port to announce. It is called on
 	// the first SetReady(true) rather than at construction, so the address
 	// may come from a listener bound to port 0 after it starts. Set either
 	// Addr or the Instance's Addr, not both. If Addr fails or returns an
 	// invalid address, the announcer logs the error at Error and stays
 	// unready; the next SetReady(true) calls it again.
-	Addr func() (string, error) `yaml:"-" json:"-"`
+	Addr func() (string, error) `toml:"-" json:"-"`
 }
 
 // Validate reports a negative timeout, named by its key, so that conf

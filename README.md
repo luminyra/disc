@@ -89,7 +89,7 @@ If `Addr` fails, the announcer logs the error and stays unready until the next `
 
 ### Configuration
 
-`AnnouncerConfig`, `DNSConfig`, `consul.Config` and `k8s.Config` carry `yaml`, `json`, `env`, `default`, `secret` and `usage` tags for github.com/luminyra/conf, and each has a `Validate` method that names the offending key. Fields that hold functions, clients, resolvers or loggers are set in code. Nested under `env:"DNS"`, `DNSConfig` reads `DNS_PORT`, `DNS_SRV`, `DNS_SRV_NAME` and `DNS_INTERVAL`. Nested under `env:"CONSUL"`, `consul.Config` reads `CONSUL_ADDR`, `CONSUL_TOKEN` (secret), `CONSUL_DATACENTER`, `CONSUL_TTL`, `CONSUL_DEREGISTER_AFTER`, `CONSUL_WAIT_TIME` and `CONSUL_ZONE_META`, with the same `addr` and `token` keys as `conf/consul.KVConfig`. Nested under `env:"K8S"`, `k8s.Config` reads `K8S_HOST`, `K8S_NAMESPACE`, `K8S_PORT`, `K8S_TOKEN_FILE`, `K8S_CA_FILE` and `K8S_WATCH_TIMEOUT`.
+`AnnouncerConfig`, `DNSConfig`, `consul.Config` and `k8s.Config` carry `toml`, `json`, `env`, `default`, `secret` and `usage` tags for github.com/luminyra/conf, and each has a `Validate` method that names the offending key. Fields that hold functions, clients, resolvers or loggers are set in code. Nested under `env:"DNS"`, `DNSConfig` reads `DNS_PORT`, `DNS_SRV`, `DNS_SRV_NAME` and `DNS_INTERVAL`. Nested under `env:"CONSUL"`, `consul.Config` reads `CONSUL_ADDR`, `CONSUL_TOKEN` (secret), `CONSUL_DATACENTER`, `CONSUL_TTL`, `CONSUL_DEREGISTER_AFTER`, `CONSUL_WAIT_TIME` and `CONSUL_ZONE_META`, with the same `addr` and `token` keys as `conf/consul.KVConfig`. Nested under `env:"K8S"`, `k8s.Config` reads `K8S_HOST`, `K8S_NAMESPACE`, `K8S_PORT`, `K8S_TOKEN_FILE`, `K8S_CA_FILE` and `K8S_WATCH_TIMEOUT`.
 
 ## Registry backends
 

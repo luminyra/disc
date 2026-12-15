@@ -28,7 +28,7 @@ import (
 )
 
 // Config controls access to the Kubernetes API server. Its tags let
-// github.com/luminyra/conf and YAML or JSON decoders fill it; nest it in a
+// github.com/luminyra/conf and TOML or JSON decoders fill it; nest it in a
 // service's configuration under env:"K8S" to read K8S_HOST, K8S_NAMESPACE,
 // K8S_PORT, K8S_TOKEN_FILE, K8S_CA_FILE and K8S_WATCH_TIMEOUT, with the
 // program's prefix when it has one. The zero value discovers Services in
@@ -37,39 +37,39 @@ import (
 type Config struct {
 	// Host is the API server URL. Empty means the in-cluster address,
 	// https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT.
-	Host string `yaml:"host" json:"host" env:"HOST" usage:"API server URL; empty for the in-cluster address"`
+	Host string `toml:"host" json:"host" env:"HOST" usage:"API server URL; empty for the in-cluster address"`
 	// Namespace holds the discovered Services. Empty means the pod's own
 	// namespace, read from the service account, or "default" outside a pod.
-	Namespace string `yaml:"namespace" json:"namespace" env:"NAMESPACE" usage:"namespace of discovered Services; empty for the pod's own"`
+	Namespace string `toml:"namespace" json:"namespace" env:"NAMESPACE" usage:"namespace of discovered Services; empty for the pod's own"`
 	// Port names the Service port whose number instances carry. Empty
 	// selects an unnamed port, or the only port of a single-port Service.
-	Port string `yaml:"port" json:"port" env:"PORT" usage:"name of the Service port to discover; empty for a single-port Service"`
+	Port string `toml:"port" json:"port" env:"PORT" usage:"name of the Service port to discover; empty for a single-port Service"`
 	// TokenFile holds the bearer token. It is read before every request,
 	// so a rotated projected token is picked up without a restart. Empty
 	// means the service account token, which may be absent, as behind
 	// kubectl proxy; a TokenFile that is set must exist.
-	TokenFile string `yaml:"token_file" json:"token_file" env:"TOKEN_FILE" usage:"bearer token file, re-read on every request; empty for the service account token"`
+	TokenFile string `toml:"token_file" json:"token_file" env:"TOKEN_FILE" usage:"bearer token file, re-read on every request; empty for the service account token"`
 	// CAFile holds the PEM certificates that verify an https Host. Empty
 	// means the service account CA bundle, or the system roots when it is
 	// absent. Unused when Client is set.
-	CAFile string `yaml:"ca_file" json:"ca_file" env:"CA_FILE" usage:"PEM bundle that verifies the API server; empty for the service account CA"`
+	CAFile string `toml:"ca_file" json:"ca_file" env:"CA_FILE" usage:"PEM bundle that verifies the API server; empty for the service account CA"`
 	// WatchTimeout is how long the API server keeps one watch open before
 	// Watch reopens it from the last resource version. Each watch request
 	// is given two more seconds, so a half-open connection cannot stall
 	// discovery. The default is five minutes.
-	WatchTimeout time.Duration `yaml:"watch_timeout" json:"watch_timeout" env:"WATCH_TIMEOUT" default:"5m" usage:"lifetime of one EndpointSlice watch"`
+	WatchTimeout time.Duration `toml:"watch_timeout" json:"watch_timeout" env:"WATCH_TIMEOUT" default:"5m" usage:"lifetime of one EndpointSlice watch"`
 	// Name maps the discovered service name, such as a protobuf service
 	// name, to the Kubernetes Service name. The default is the identity.
-	Name func(service string) string `yaml:"-" json:"-"`
+	Name func(service string) string `toml:"-" json:"-"`
 	// Client sends API requests, including long-running watches, so its
 	// Timeout, when set, must exceed WatchTimeout by two seconds. A copy is
 	// used that does not follow redirects, so the token never reaches
 	// another host. The default verifies the server with CAFile.
-	Client *http.Client `yaml:"-" json:"-"`
+	Client *http.Client `toml:"-" json:"-"`
 	// Logger receives backend errors. Discovery logs the first failed
 	// request and every tenth consecutive one at Warn, the others at
 	// Debug, and the recovery at Info.
-	Logger *slog.Logger `yaml:"-" json:"-"`
+	Logger *slog.Logger `toml:"-" json:"-"`
 }
 
 // Validate reports an invalid host URL, a namespace or port name that is

@@ -16,30 +16,30 @@ import (
 )
 
 // DNSConfig controls discovery via A/AAAA or SRV lookups. Its tags let
-// github.com/luminyra/conf and YAML or JSON decoders fill Port, SRV,
+// github.com/luminyra/conf and TOML or JSON decoders fill Port, SRV,
 // SRVName and Interval; nest it in a service's configuration under
 // env:"DNS" to read DNS_PORT, DNS_SRV, DNS_SRV_NAME and DNS_INTERVAL. Host,
 // Resolver and Logger are set in code.
 type DNSConfig struct {
 	// Host maps the protobuf service name to its DNS name. It is required.
-	Host func(service string) string `yaml:"-" json:"-"`
+	Host func(service string) string `toml:"-" json:"-"`
 	// Port is the endpoint port in A/AAAA mode. It defaults to "9090".
-	Port string `yaml:"port" json:"port" env:"PORT" default:"9090" usage:"endpoint port in A/AAAA mode"`
+	Port string `toml:"port" json:"port" env:"PORT" default:"9090" usage:"endpoint port in A/AAAA mode"`
 	// SRV selects _<SRVName>._tcp SRV records, which supply their own ports
 	// and weights.
-	SRV bool `yaml:"srv" json:"srv" env:"SRV" usage:"look up _<srv_name>._tcp SRV records, which carry the ports"`
+	SRV bool `toml:"srv" json:"srv" env:"SRV" usage:"look up _<srv_name>._tcp SRV records, which carry the ports"`
 	// SRVName is the service label of SRV queries, which Kubernetes takes
 	// from the port name, such as "http" for _http._tcp. It defaults to
 	// "grpc".
-	SRVName string `yaml:"srv_name" json:"srv_name" env:"SRV_NAME" default:"grpc" usage:"service label of SRV queries, the Kubernetes port name"`
+	SRVName string `toml:"srv_name" json:"srv_name" env:"SRV_NAME" default:"grpc" usage:"service label of SRV queries, the Kubernetes port name"`
 	// Interval is the time between lookups. The default is 15 seconds.
-	Interval time.Duration `yaml:"interval" json:"interval" env:"INTERVAL" default:"15s" usage:"time between DNS lookups"`
+	Interval time.Duration `toml:"interval" json:"interval" env:"INTERVAL" default:"15s" usage:"time between DNS lookups"`
 	// Resolver defaults to net.DefaultResolver.
-	Resolver *net.Resolver `yaml:"-" json:"-"`
+	Resolver *net.Resolver `toml:"-" json:"-"`
 	// Logger receives resolution errors: the first failed lookup and every
 	// tenth consecutive one at Warn, the others at Debug, and the recovery
 	// at Info.
-	Logger *slog.Logger `yaml:"-" json:"-"`
+	Logger *slog.Logger `toml:"-" json:"-"`
 }
 
 // Validate reports a port that is not a number from 1 to 65535, an SRV

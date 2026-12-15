@@ -27,7 +27,7 @@ import (
 )
 
 // Config controls access to the local Consul agent. Its tags let
-// github.com/luminyra/conf and YAML or JSON decoders fill it; nest it in a
+// github.com/luminyra/conf and TOML or JSON decoders fill it; nest it in a
 // service's configuration under env:"CONSUL" to read CONSUL_ADDR,
 // CONSUL_TOKEN, CONSUL_DATACENTER, CONSUL_TTL, CONSUL_DEREGISTER_AFTER and
 // CONSUL_WAIT_TIME and CONSUL_ZONE_META, with the program's prefix when it has one. The keys
@@ -35,37 +35,37 @@ import (
 // Logger are set in code.
 type Config struct {
 	// Addr is the agent base URL. The default is http://127.0.0.1:8500.
-	Addr string `yaml:"addr" json:"addr" env:"ADDR" default:"http://127.0.0.1:8500" usage:"Consul agent URL"`
+	Addr string `toml:"addr" json:"addr" env:"ADDR" default:"http://127.0.0.1:8500" usage:"Consul agent URL"`
 	// Token is an optional ACL token.
-	Token string `yaml:"token" json:"token" env:"TOKEN" secret:"true" usage:"Consul ACL token"`
+	Token string `toml:"token" json:"token" env:"TOKEN" secret:"true" usage:"Consul ACL token"`
 	// Datacenter selects the datacenter for discovery queries.
-	Datacenter string `yaml:"datacenter" json:"datacenter" env:"DATACENTER" usage:"datacenter of discovery queries; empty for the agent's own"`
+	Datacenter string `toml:"datacenter" json:"datacenter" env:"DATACENTER" usage:"datacenter of discovery queries; empty for the agent's own"`
 	// TTL is the check lifetime. The default is 15 seconds.
-	TTL time.Duration `yaml:"ttl" json:"ttl" env:"TTL" default:"15s" usage:"lifetime of the registration's TTL check, renewed every third of it"`
+	TTL time.Duration `toml:"ttl" json:"ttl" env:"TTL" default:"15s" usage:"lifetime of the registration's TTL check, renewed every third of it"`
 	// DeregisterAfter is the duration a critical service may remain registered.
 	// The default is one minute.
-	DeregisterAfter time.Duration `yaml:"deregister_after" json:"deregister_after" env:"DEREGISTER_AFTER" default:"1m" usage:"how long the agent keeps a critical registration"`
+	DeregisterAfter time.Duration `toml:"deregister_after" json:"deregister_after" env:"DEREGISTER_AFTER" default:"1m" usage:"how long the agent keeps a critical registration"`
 	// WaitTime is how long a blocking discovery query waits for a change.
 	// Each query is given WaitTime, plus the up to WaitTime/16 the agent may
 	// add, plus two seconds to answer. The default is five minutes, shortened
 	// to fit within Client.Timeout when that is set. It has no default tag,
 	// so that zero keeps that adjustment.
-	WaitTime time.Duration `yaml:"wait_time" json:"wait_time" env:"WAIT_TIME" usage:"wait of blocking discovery queries; zero for 5m, shortened to fit the client timeout"`
+	WaitTime time.Duration `toml:"wait_time" json:"wait_time" env:"WAIT_TIME" usage:"wait of blocking discovery queries; zero for 5m, shortened to fit the client timeout"`
 	// ZoneMeta is the metadata key that carries an instance's zone, since
 	// Consul has none of its own. Register writes Instance.Zone under it in
 	// the service metadata; discovery reads the service metadata, then the
 	// node metadata, so that a zone set once per agent node applies to all
 	// its services. The default is "zone".
-	ZoneMeta string `yaml:"zone_meta" json:"zone_meta" env:"ZONE_META" default:"zone" usage:"service or node metadata key of an instance's zone"`
+	ZoneMeta string `toml:"zone_meta" json:"zone_meta" env:"ZONE_META" default:"zone" usage:"service or node metadata key of an instance's zone"`
 	// Client sends agent requests, including blocking discovery queries. A
 	// copy is used that does not follow redirects, so the ACL token never
 	// reaches another host. Its Timeout, when set, must leave room for
 	// blocking queries; see WaitTime.
-	Client *http.Client `yaml:"-" json:"-"`
+	Client *http.Client `toml:"-" json:"-"`
 	// Logger receives backend errors. Discovery logs the first failed query
 	// and every tenth consecutive one at Warn, the others at Debug, and the
 	// recovery at Info.
-	Logger *slog.Logger `yaml:"-" json:"-"`
+	Logger *slog.Logger `toml:"-" json:"-"`
 }
 
 // Validate reports an invalid agent URL or health check or wait duration,
