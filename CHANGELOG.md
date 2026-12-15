@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-15
+
+Released as `v0.3.1`.
+
 - Pace Kubernetes watch reconnections after a successful but short-lived stream.
 
 ## [0.3.0] - 2026-12-14
