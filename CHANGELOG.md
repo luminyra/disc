@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [consul 0.4.0] - 2026-12-16
+
+Released as `consul/v0.4.0`.
+
+### Changed
+
+- consul: `Config` carries `toml` tags instead of `yaml` tags; requires disc v0.4.0.
+
+## [k8s 0.2.0] - 2026-12-16
+
+Released as `k8s/v0.2.0`.
+
+### Changed
+
+- k8s: `Config` carries `toml` tags instead of `yaml` tags; requires disc v0.4.0.
+
 ## [0.4.0] - 2026-12-16
 
 Released as `v0.4.0`.
