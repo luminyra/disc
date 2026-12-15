@@ -1,4 +1,4 @@
-<img align="right" src="https://images.luminyra.dev/luminyra/github/disc/logo-v4.webp" alt="A compass with a red needle." width="96" height="96">
+<img align="right" src="https://images.luminyra.dev/luminyra/github/disc/logo-v5.webp" alt="An ochre radar sweep with a highlighted endpoint." width="96" height="96">
 
 # disc
 
