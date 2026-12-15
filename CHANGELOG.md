@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [consul 0.3.1, k8s 0.1.1] - 2026-12-15
+
+Released as `consul/v0.3.1`, `k8s/v0.1.1`.
+
+- Pace Kubernetes watches after early EOF and refresh the Consul example.
+
 ## [0.3.1] - 2026-12-15
 
 Released as `v0.3.1`.
