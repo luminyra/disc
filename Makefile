@@ -53,7 +53,7 @@ check: fmt-check tidy vet fix cover programs ## Run the repository checks
 integration: integration-consul ## Run the registry integration suite in Docker
 
 integration-consul: ## Start Consul and exercise registration and blocking discovery
-	@set -eu; id=$$(docker run -d --rm -p 127.0.0.1::8500 hashicorp/consul:1.21 agent -dev -client=0.0.0.0); \
+	@set -eu; id=$$(docker run -d --rm -p 127.0.0.1::8500 hashicorp/consul:1.21.5@sha256:6126c30072690cb3173a450ff5bde120c3a01e11c9dccab83b1b2314d4c828bd agent -dev -client=0.0.0.0); \
 	trap 'docker rm -f "$$id" >/dev/null 2>&1 || true' EXIT; \
 	addr=http://$$(docker port "$$id" 8500/tcp); \
 	for n in $$(seq 1 60); do curl -fsS "$$addr/v1/status/leader" >/dev/null 2>&1 && break; sleep 1; done; \
