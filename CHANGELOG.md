@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
+Released as `v0.5.0`.
+
+### Added
+
+- `NewDialer` connects HTTP clients to the instances of a service in turn, so `https://<service>/` reaches it by name; `Target` reads `disc:///<service>`.
+
 ## [consul 0.5.0] - 2026-12-16
 
 Released as `consul/v0.5.0`.

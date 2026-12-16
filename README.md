@@ -48,6 +48,22 @@ for instances := range disc.Snapshots(ctx, discoverer, "catalog", disc.FollowCon
 }
 ```
 
+### Call a service by name over HTTP
+
+`NewDialer` follows one service and connects each new connection to the next
+instance, skipping those that refuse. Give its `DialContext` to an
+`http.Transport` and request `https://<service>/...`: TLS verifies the server
+by the service name while the connection goes to an instance's address.
+`Target` reads the `disc:///<service>` form that configurations use for
+gRPC too.
+
+```go
+dialer := disc.NewDialer(discoverer, "coffer", disc.FollowConfig{})
+defer dialer.Close()
+transport := &http.Transport{DialContext: dialer.DialContext, TLSClientConfig: tlsConfig}
+res, err := (&http.Client{Transport: transport}).Get("https://coffer/v1/credentials/" + id)
+```
+
 ## Publish a ready endpoint
 
 Pass a registrar to `NewAnnouncer` and add `srv.Serve("announce", announcer)` last in the app's startup order. Readiness registers the instance, and loss of readiness withdraws it before draining. A failed registration or lost lease is retried using the configured backoff, at most 30 seconds apart unless `Retry.MaxDelay` says otherwise. The instance address must name a reachable host; a wildcard such as `0.0.0.0:9090` is rejected at start. The standalone example runs this lifecycle against an in-process directory:
@@ -162,6 +178,7 @@ The token file is read before every request, so a rotated projected token is use
 | `Discoverer.Watch(ctx, service, update)` | complete snapshots until ctx ends |
 | `Follow(ctx, d, service, FollowConfig, update)` | Watch, restarted with backoff, without repeated snapshots |
 | `Snapshots(ctx, d, service, FollowConfig) iter.Seq[[]Instance]` | Follow as a range loop |
+| `NewDialer(d, service, FollowConfig)`, `Target(target)` | HTTP connections to a service by name |
 | `NewStatic(...Instance)`, `Static.Set` | in-process directory |
 | `NewDNS(DNSConfig)` | A/AAAA or SRV polling |
 | `NewAnnouncer(Registrar, Instance, AnnouncerConfig)` | register while ready |
