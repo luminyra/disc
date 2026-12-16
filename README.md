@@ -98,6 +98,25 @@ If `Addr` fails, the announcer logs the error and stays unready until the next `
 
 The Consul module requires `coll` v0.1.0.
 
+### Join Consul from a service's configuration
+
+`consul.ServiceConfig` is the section a service nests under `[discovery]`: `enabled`, the agent under `consul`, the `name` to register and the `address` the other services dial. `consul.Join` turns it into the discoverer for `disc:///name` targets and an `Announcer` for the service itself. A disabled section returns neither, and an empty `address` only discovers:
+
+```toml
+[discovery]
+enabled = true
+address = "bell:9090" # the gRPC listener, as the other services reach it
+consul = { addr = "http://consul:8500" }
+```
+
+```go
+d, announcer, err := consul.Join(cfg.Discovery, "bell", nil, logger)
+// d resolves disc:///ward in rpc.ClientOptions.Discoverer.
+if announcer != nil {
+	app.Add(srv.Serve("announce", announcer)) // last, so withdrawal comes first
+}
+```
+
 ## Discover from Kubernetes EndpointSlices
 
 When a watch closes normally, the next watch starts at least 100 ms after the previous one began.

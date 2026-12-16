@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [consul 0.5.0] - 2026-12-16
+
+Released as `consul/v0.5.0`.
+
+### Added
+
+- consul: `ServiceConfig` and `Join`, which turn a service's `[discovery]` section into the discoverer of its `disc:///` targets and an `Announcer` that registers it while it is ready.
+
 ## [consul 0.4.0] - 2026-12-16
 
 Released as `consul/v0.4.0`.
