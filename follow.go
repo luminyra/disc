@@ -66,12 +66,7 @@ func Follow(ctx context.Context, d Discoverer, service string, cfg FollowConfig,
 		if cfg.OnError != nil {
 			cfg.OnError(err)
 		}
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-		case <-timer.C:
-		}
+		resil.Sleep(ctx, wait)
 	}
 	return ctx.Err()
 }

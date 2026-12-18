@@ -6,5 +6,5 @@ github.com/luminyra/disc v0.5.0 h1:0uIkY/YO921SZYEBzJqlcj/wOoDQCKfvhXEvXkznCKw=
 github.com/luminyra/disc v0.5.0/go.mod h1:kPwdySlFr9Pnb2xazAlft7NtOABrnLFvnPHLQBIHZvU=
 github.com/luminyra/fp v0.3.0 h1:1pTdDi2gYOiZmXLiSzztl6QW+Ug6bxKJWpCMPjlMT+E=
 github.com/luminyra/fp v0.3.0/go.mod h1:PGgq34zIDXOg9MEN59SwlUvdlk0i7164DnqtDK+xYXA=
-github.com/luminyra/resil v0.6.1 h1:pe+HB8412tVgzp04SOnQRvbanHhd01BTw3w0p3bDE6I=
-github.com/luminyra/resil v0.6.1/go.mod h1:0JlNAMbJQyWT336ztIHVWZEbTuw2xg3CrpSmYzCP8AQ=
+github.com/luminyra/resil v0.7.0 h1:FMscUsUGIDhFwk3cHHsN+Z4MqoHoyUdtywe5AvjoCuA=
+github.com/luminyra/resil v0.7.0/go.mod h1:0JlNAMbJQyWT336ztIHVWZEbTuw2xg3CrpSmYzCP8AQ=

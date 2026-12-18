@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/luminyra/coll v0.1.2
 	github.com/luminyra/disc v0.5.0
-	github.com/luminyra/resil v0.6.1
+	github.com/luminyra/resil v0.7.0
 )
 
 require (

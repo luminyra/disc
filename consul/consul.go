@@ -403,10 +403,7 @@ func (c *Consul) Watch(ctx context.Context, name string, update func([]disc.Inst
 				level = slog.LevelWarn
 			}
 			c.cfg.Logger.Log(ctx, level, "Consul discovery query failed", "service", name, "failures", attempt, "err", err)
-			select {
-			case <-ctx.Done():
-			case <-time.After(retry.Backoff(attempt)):
-			}
+			retry.Wait(ctx, attempt)
 			attempt++
 			continue
 		}

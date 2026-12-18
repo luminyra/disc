@@ -299,10 +299,8 @@ func (k *Kubernetes) Watch(ctx context.Context, service string, update func([]di
 			// Proxies may close a successful watch immediately. Avoid a hot
 			// reconnect loop without delaying normal long-lived watches.
 			if delay := 100*time.Millisecond - time.Since(start); err == nil && delay > 0 {
-				select {
-				case <-ctx.Done():
+				if !resil.Sleep(ctx, delay) {
 					return ctx.Err()
-				case <-time.After(delay):
 				}
 			}
 		}
@@ -328,10 +326,7 @@ func (k *Kubernetes) Watch(ctx context.Context, service string, update func([]di
 			level = slog.LevelWarn
 		}
 		k.cfg.Logger.Log(ctx, level, "Kubernetes discovery request failed", "service", name, "failures", failures, "err", err)
-		select {
-		case <-ctx.Done():
-		case <-time.After(retry.Backoff(failures)):
-		}
+		retry.Wait(ctx, failures)
 	}
 	return ctx.Err()
 }

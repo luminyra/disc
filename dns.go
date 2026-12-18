@@ -13,6 +13,7 @@ import (
 
 	"github.com/luminyra/coll"
 	"github.com/luminyra/fp"
+	"github.com/luminyra/resil"
 )
 
 // DNSConfig controls discovery via A/AAAA or SRV lookups. Its tags let
@@ -127,10 +128,7 @@ func (d *DNS) Watch(ctx context.Context, service string, update func([]Instance)
 				update(slices.Clone(items))
 			}
 		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(d.cfg.Interval):
-		}
+		resil.Sleep(ctx, d.cfg.Interval)
 	}
 	return ctx.Err()
 }

@@ -292,10 +292,7 @@ func (a *Announcer) run() {
 			}
 			if state.ctx.Err() == nil {
 				a.cfg.Logger.WarnContext(state.ctx, "service registration needs retry", "service", a.inst.Service, "ready", state.ready, "err", err)
-				select {
-				case <-state.ctx.Done():
-				case <-time.After(a.cfg.Retry.Backoff(attempt)):
-				}
+				a.cfg.Retry.Wait(state.ctx, attempt)
 			}
 		}
 	}
