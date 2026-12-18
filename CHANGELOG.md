@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.5.1, consul 0.5.1, k8s 0.2.1] - 2026-12-18
+
+Released as `v0.5.1`, `consul/v0.5.1`, `k8s/v0.2.1`.
+
 ### Changed
 
 - `Follow`, `DNS`, `Announcer`, consul and k8s wait between attempts with `resil.Retry.Wait` and `resil.Sleep` from resil v0.7.0, which release their timer as soon as the context ends.
