@@ -41,7 +41,10 @@ func (registration) Err() error { return nil }
 func run(out io.Writer, addr string) error {
 	const service = "orders.v1.OrderService"
 	directory := disc.NewStatic()
-	app := srv.New(srv.Config{Logger: slog.New(slog.DiscardHandler)})
+	app, err := srv.New(srv.Config{Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		return err
+	}
 	announcer := disc.NewAnnouncer(localRegistry{directory}, disc.Instance{Service: service, Addr: addr}, disc.AnnouncerConfig{})
 	app.Add(srv.Serve("announce", announcer))
 
