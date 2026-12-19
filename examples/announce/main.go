@@ -38,10 +38,11 @@ func (registration) Done() <-chan struct{} { return nil }
 // Err returns nil for the lifetime of this in-process registration.
 func (registration) Err() error { return nil }
 
-func run(out io.Writer, addr string) error {
+func run(out io.Writer, addr string, lifecycle srv.Config) error {
 	const service = "orders.v1.OrderService"
 	directory := disc.NewStatic()
-	app, err := srv.New(srv.Config{Logger: slog.New(slog.DiscardHandler)})
+	lifecycle.Logger = slog.New(slog.DiscardHandler)
+	app, err := srv.New(lifecycle)
 	if err != nil {
 		return err
 	}
@@ -75,7 +76,7 @@ func run(out io.Writer, addr string) error {
 }
 
 func main() {
-	if err := run(os.Stdout, "orders:9090"); err != nil {
+	if err := run(os.Stdout, "orders:9090", srv.Config{}); err != nil {
 		log.Fatal(err)
 	}
 }
