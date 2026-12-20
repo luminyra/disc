@@ -132,7 +132,11 @@ func New(cfg Config) (*Consul, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("consul: %w", err)
 	}
-	cfg.Addr, _ = agentURL(cfg.Addr)
+	addr, err := agentURL(cfg.Addr)
+	if err != nil {
+		return nil, fmt.Errorf("consul: addr: %w", err)
+	}
+	cfg.Addr = addr
 	cfg.TTL = cmp.Or(cfg.TTL, 15*time.Second)
 	cfg.DeregisterAfter = cmp.Or(cfg.DeregisterAfter, time.Minute)
 	cfg.ZoneMeta = cmp.Or(cfg.ZoneMeta, "zone")

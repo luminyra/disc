@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.5.2, consul 0.5.2, k8s 0.2.2] - 2026-12-20
+
+Released as `v0.5.2`, `consul/v0.5.2`, `k8s/v0.2.2`.
+
+### Fixed
+
+- k8s: `New` fails when `KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT` do not form a valid API server URL, instead of keeping an empty host that failed every request.
+- consul: `New` returns the error of an invalid agent URL instead of discarding it.
+
+### Changed
+
+- `Dialer.Dial` documents that it must be set before the first `DialContext` and not changed afterwards.
+- Tests wait for the dialer's snapshots instead of sleeping a fixed time, and use `synctest.Sleep`.
+
 ## [0.5.1, consul 0.5.1, k8s 0.2.1] - 2026-12-18
 
 Released as `v0.5.1`, `consul/v0.5.1`, `k8s/v0.2.1`.

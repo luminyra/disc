@@ -160,7 +160,11 @@ func New(cfg Config) (*Kubernetes, error) {
 		}
 		cfg.Host = "https://" + net.JoinHostPort(host, cmp.Or(port, "443"))
 	}
-	cfg.Host, _ = serverURL(cfg.Host)
+	host, err := serverURL(cfg.Host)
+	if err != nil {
+		return nil, fmt.Errorf("k8s: host: %w", err)
+	}
+	cfg.Host = host
 	if cfg.Namespace == "" {
 		namespace, _ := os.ReadFile(filepath.Join(serviceAccountDir, "namespace"))
 		cfg.Namespace = cmp.Or(strings.TrimSpace(string(namespace)), "default")

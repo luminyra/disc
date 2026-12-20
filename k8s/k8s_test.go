@@ -220,6 +220,10 @@ func TestNew(t *testing.T) {
 	if _, err := New(Config{}); err == nil || !strings.Contains(err.Error(), "KUBERNETES_SERVICE_HOST") {
 		t.Fatal(err)
 	}
+	t.Setenv("KUBERNETES_SERVICE_HOST", "bad host")
+	if _, err := New(Config{}); err == nil || !strings.Contains(err.Error(), "invalid API server URL") {
+		t.Fatalf("invalid KUBERNETES_SERVICE_HOST: %v", err)
+	}
 	t.Setenv("KUBERNETES_SERVICE_HOST", "10.96.0.1")
 	t.Setenv("KUBERNETES_SERVICE_PORT", "")
 	k, err := New(Config{})

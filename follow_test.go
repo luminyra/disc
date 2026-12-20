@@ -101,8 +101,7 @@ func TestFollowDefaults(t *testing.T) {
 		if d.calls.Load() != 1 {
 			t.Fatal(d.calls.Load())
 		}
-		time.Sleep(resil.Retry{}.Backoff(1) * 2)
-		synctest.Wait()
+		synctest.Sleep(resil.Retry{}.Backoff(1) * 2)
 		if d.calls.Load() != 2 {
 			t.Fatal(d.calls.Load())
 		}

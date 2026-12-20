@@ -48,13 +48,20 @@ func TestDialer(t *testing.T) {
 	dialer := disc.NewDialer(directory, "ward", disc.FollowConfig{})
 	defer dialer.Close()
 	directory.Set("ward")
-	time.Sleep(20 * time.Millisecond)
 	if _, err := dialer.DialContext(t.Context(), "tcp", "ward:80"); !errors.Is(err, disc.ErrNoInstances) {
 		t.Fatal(err)
 	}
 
 	directory.Set("ward", disc.Instance{ID: "0", Addr: deadAddr}, disc.Instance{ID: "1", Addr: addr(a)}, disc.Instance{ID: "2", Addr: addr(b)})
-	time.Sleep(20 * time.Millisecond)
+	// Wait until the dialer has the instances: a dial stops failing with
+	// ErrNoInstances.
+	eventually(t, func() bool {
+		conn, err := dialer.DialContext(t.Context(), "tcp", "ward:80")
+		if conn != nil {
+			conn.Close()
+		}
+		return !errors.Is(err, disc.ErrNoInstances)
+	})
 	client := &http.Client{Transport: &http.Transport{DialContext: dialer.DialContext, DisableKeepAlives: true}}
 	seen := map[string]bool{}
 	for range 6 {
@@ -71,15 +78,32 @@ func TestDialer(t *testing.T) {
 	}
 
 	directory.Set("ward", disc.Instance{ID: "0", Addr: deadAddr})
-	time.Sleep(20 * time.Millisecond)
-	if _, err := dialer.DialContext(t.Context(), "tcp", "ward:80"); err == nil || !strings.Contains(err.Error(), "dialing ward") {
-		t.Fatal(err)
-	}
-	dialer.Dial = func(context.Context, string, string) (net.Conn, error) { return nil, context.Canceled }
+	// Wait until the dialer drops a and b: every dial fails.
+	eventually(t, func() bool {
+		conn, err := dialer.DialContext(t.Context(), "tcp", "ward:80")
+		if conn != nil {
+			conn.Close()
+			return false
+		}
+		return err != nil && strings.Contains(err.Error(), "dialing ward")
+	})
+	canceled := disc.NewDialer(directory, "ward", disc.FollowConfig{})
+	defer canceled.Close()
+	canceled.Dial = func(context.Context, string, string) (net.Conn, error) { return nil, context.Canceled }
 	ctx, cancel = context.WithCancel(t.Context())
 	cancel()
-	if _, err := dialer.DialContext(ctx, "tcp", "ward:80"); err == nil {
+	if _, err := canceled.DialContext(ctx, "tcp", "ward:80"); err == nil {
 		t.Fatal("a canceled dial succeeded")
+	}
+}
+
+// eventually fails t unless ok returns true within a few seconds.
+func eventually(t *testing.T, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not met in time")
+		}
 	}
 }
 

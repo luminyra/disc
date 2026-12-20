@@ -26,7 +26,9 @@ func Target(target string) (string, bool) {
 // to an instance's address. Each new connection goes to the next instance;
 // one that refuses is skipped for that dial. Close stops following.
 type Dialer struct {
-	// Dial makes the connection to an instance. Nil uses a net.Dialer.
+	// Dial makes the connection to an instance. Nil uses a net.Dialer. Set
+	// it before the first DialContext and do not change it afterwards:
+	// DialContext reads it without a lock.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 
 	service string

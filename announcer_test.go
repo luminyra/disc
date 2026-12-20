@@ -115,20 +115,17 @@ func TestAnnouncerRetryAndLoss(t *testing.T) {
 		if attempts.Load() != 1 {
 			t.Fatal(attempts.Load())
 		}
-		time.Sleep(999 * time.Millisecond)
-		synctest.Wait()
+		synctest.Sleep(999 * time.Millisecond)
 		if attempts.Load() != 1 {
 			t.Fatal(attempts.Load())
 		}
-		time.Sleep(time.Millisecond)
-		synctest.Wait()
+		synctest.Sleep(time.Millisecond)
 		if attempts.Load() != 2 {
 			t.Fatal(attempts.Load())
 		}
 		close(lost)
 		synctest.Wait()
-		time.Sleep(time.Second)
-		synctest.Wait()
+		synctest.Sleep(time.Second)
 		if attempts.Load() != 3 {
 			t.Fatal(attempts.Load())
 		}
@@ -207,8 +204,7 @@ func TestAnnouncerWithdrawalFailure(t *testing.T) {
 		if time.Since(start) != time.Second || drops.Load() != 1 {
 			t.Fatal(time.Since(start), drops.Load())
 		}
-		time.Sleep(resil.DefaultDelay)
-		synctest.Wait()
+		synctest.Sleep(resil.DefaultDelay)
 		if drops.Load() != 2 {
 			t.Fatal(drops.Load())
 		}
@@ -245,8 +241,7 @@ func TestAnnouncerReadyAfterUnconfirmedWithdrawal(t *testing.T) {
 		a.SetReady(true)
 		a.SetReady(false)
 		a.SetReady(true)
-		time.Sleep(resil.DefaultDelay)
-		synctest.Wait()
+		synctest.Sleep(resil.DefaultDelay)
 		if registrations.Load() != 2 || !visible.Load() {
 			t.Fatalf("latest readiness lost after withdrawal: registrations=%d visible=%v", registrations.Load(), visible.Load())
 		}
