@@ -7,6 +7,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Target returns the service of a "disc:///service" target and true, or
@@ -24,7 +25,8 @@ func Target(target string) (string, bool) {
 // DialContext to an http.Transport and request https://<service>/..., and
 // TLS verifies the server by the service name while the connection goes
 // to an instance's address. Each new connection goes to the next instance;
-// one that refuses is skipped for that dial. Close stops following.
+// one that refuses, or does not answer within a second while others remain to
+// be tried, is skipped for that dial. Close stops following.
 type Dialer struct {
 	// Dial makes the connection to an instance. Nil uses a net.Dialer. Set
 	// it before the first DialContext and do not change it afterwards:
@@ -62,8 +64,20 @@ func NewDialer(d Discoverer, service string, cfg FollowConfig) *Dialer {
 // ErrNoInstances reports a service without instances.
 var ErrNoInstances = errors.New("disc: no instances of the service")
 
+const (
+	// dialPatience is the most a dial waits for one instance while others
+	// remain. It applies without a deadline too: http.Transport dials with a
+	// context that has lost the deadline of the request.
+	dialPatience = time.Second
+	// minDialPatience keeps a deadline shared by many instances from leaving
+	// each too little time to answer.
+	minDialPatience = 250 * time.Millisecond
+)
+
 // DialContext connects to an instance of the service, whatever addr says.
-// It waits for the first snapshot until ctx ends.
+// It waits for the first snapshot until ctx ends. While other instances
+// remain to be tried, one gets its share of the time until ctx's deadline,
+// and at most a second; the last one gets the rest.
 func (d *Dialer) DialContext(ctx context.Context, network, _ string) (net.Conn, error) {
 	select {
 	case <-d.known:
@@ -83,7 +97,7 @@ func (d *Dialer) DialContext(ctx context.Context, network, _ string) (net.Conn, 
 	}
 	var errs []error
 	for i := range instances {
-		conn, err := dial(ctx, network, instances[(start+i)%len(instances)].Addr)
+		conn, err := dialOne(ctx, dial, network, instances[(start+i)%len(instances)].Addr, len(instances)-i)
 		if err == nil {
 			return conn, nil
 		}
@@ -93,6 +107,20 @@ func (d *Dialer) DialContext(ctx context.Context, network, _ string) (net.Conn, 
 		}
 	}
 	return nil, fmt.Errorf("disc: dialing %s: %w", d.service, errors.Join(errs...))
+}
+
+// dialOne dials addr, the first of the left instances still to be tried.
+func dialOne(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), network, addr string, left int) (net.Conn, error) {
+	if left > 1 {
+		limit := dialPatience
+		if deadline, ok := ctx.Deadline(); ok {
+			limit = min(limit, max(time.Until(deadline)/time.Duration(left), minDialPatience))
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, limit)
+		defer cancel()
+	}
+	return dial(ctx, network, addr)
 }
 
 // Close stops following the service.

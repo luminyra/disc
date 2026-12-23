@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `Dialer.DialContext` gives one instance at most a second, or its share of the time until the deadline, while others remain to be tried. An instance whose machine was gone, and so did not even refuse, used up the whole time: with two instances, every second new connection failed after the timeout although the other instance was healthy. A connection that takes longer than a second to open now moves on to the next instance; the last one still gets all the time left.
+
 ### Changed
 
 - The `Validate` methods of `AnnouncerConfig`, `DNSConfig`, `consul.Config`, `consul.ServiceConfig` and `k8s.Config` return veto errors instead of three copies of a private type. conf reports the same fields; a negative duration now reads "must be at least 0s", and a bad URL says what is accepted. The modules require veto, which uses only the standard library.

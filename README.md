@@ -51,7 +51,8 @@ for instances := range disc.Snapshots(ctx, discoverer, "catalog", disc.FollowCon
 ### Call a service by name over HTTP
 
 `NewDialer` follows one service and connects each new connection to the next
-instance, skipping those that refuse. Give its `DialContext` to an
+instance, skipping those that refuse and, while others remain to be tried,
+those that do not answer within a second or their share of the deadline. Give its `DialContext` to an
 `http.Transport` and request `https://<service>/...`: TLS verifies the server
 by the service name while the connection goes to an instance's address.
 `Target` reads the `disc:///<service>` form that configurations use for
