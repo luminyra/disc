@@ -367,7 +367,7 @@ func TestWatchTransient(t *testing.T) {
 		s := time.Second
 		ms := time.Millisecond
 		hung := 800*ms + 62*s
-		want := []time.Duration{0, 100 * ms, 300 * ms, 700 * ms, 700 * ms, 800 * ms, hung + 200*ms, hung + 300*ms, hung + 400*ms, hung + 600*ms}
+		want := []time.Duration{0, 100 * ms, 300 * ms, 700 * ms, 700 * ms, 800 * ms, hung + 200*ms, hung + 600*ms, hung + 1400*ms, hung + 3000*ms}
 		if !slices.Equal(calls, want) {
 			t.Fatal(calls)
 		}
@@ -434,4 +434,61 @@ func TestWatchEOFSpacing(t *testing.T) {
 			t.Fatalf("reopened after %v: %v", time.Since(start), err)
 		}
 	})
+}
+
+// A watch that fails right after its list succeeds must not list in a loop:
+// the first 410 lists again at once, as an expired version needs, and the
+// next ones back off, whether they come as a status or as an event. An API
+// server error in an open watch backs off the same way.
+func TestWatchRepeatedFailureBacksOff(t *testing.T) {
+	for name, answer := range map[string]func(http.ResponseWriter){
+		"410 status":      func(w http.ResponseWriter) { w.WriteHeader(410) },
+		"410 event":       func(w http.ResponseWriter) { io.WriteString(w, event("ERROR", `{"code":410,"message":"expired"}`)) },
+		"500 after start": func(w http.ResponseWriter) { io.WriteString(w, event("ERROR", `{"code":500,"message":"internal"}`)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+				defer cancel()
+				watches, healthy := 0, false
+				logs := &levels{}
+				k, err := New(Config{Host: "http://api", Logger: slog.New(logs), Client: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+					w := httptest.NewRecorder()
+					switch {
+					case !r.URL.Query().Has("watch"):
+						io.WriteString(w, list("7", sliceA))
+					case healthy && r.URL.Query().Get("resourceVersion") == "7":
+						io.WriteString(w, event("BOOKMARK", `{"metadata":{"resourceVersion":"8"}}`))
+					case healthy:
+						cancel()
+					default:
+						watches++
+						healthy = watches == 20
+						answer(w)
+					}
+					return w.Result(), nil
+				})}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				start := time.Now()
+				if err := k.Watch(ctx, "orders", func([]disc.Instance) {}); err != context.Canceled {
+					t.Fatalf("%d watches: %v", watches, err)
+				}
+				// 100 ms doubling to 5 s: at least a minute for 20 failures.
+				if d := time.Since(start); d < 50*time.Second {
+					t.Errorf("20 failed watches in %v", d)
+				}
+				warned := 0
+				for _, l := range logs.logs {
+					if strings.HasPrefix(l, "WARN") {
+						warned++
+					}
+				}
+				if warned != 2 || logs.logs[len(logs.logs)-1] != "INFO Kubernetes discovery recovered" {
+					t.Error(logs.logs)
+				}
+			})
+		})
+	}
 }

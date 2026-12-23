@@ -269,8 +269,8 @@ func (k *Kubernetes) open(ctx context.Context, path string, query url.Values) (i
 // reports that version expired (HTTP 410 Gone). Instances are the ready
 // endpoints, or, while none is ready, the serving ones that are
 // terminating, sorted by address. Transient failures keep the last snapshot
-// and are retried with backoff; a 400, 401, 403 or 404 answer ends Watch
-// with the error.
+// and are retried with backoff, and so is an expired version that a new list
+// does not cure; a 400, 401, 403 or 404 answer ends Watch with the error.
 func (k *Kubernetes) Watch(ctx context.Context, service string, update func([]disc.Instance)) error {
 	name := k.cfg.Name(service)
 	if name == "" {
@@ -280,9 +280,12 @@ func (k *Kubernetes) Watch(ctx context.Context, service string, update func([]di
 		path:     "/apis/discovery.k8s.io/v1/namespaces/" + url.PathEscape(k.cfg.Namespace) + "/endpointslices",
 		selector: serviceLabel + "=" + name}
 	retry := resil.Retry{MaxDelay: 5 * time.Second}
-	for failures := 0; ctx.Err() == nil; {
+	failures := 0
+	expired := false // a watch found its version expired, and none has worked since
+	for ctx.Err() == nil {
 		var err error
-		if w.version == "" {
+		watching := w.version != ""
+		if !watching {
 			err = w.list(ctx)
 		} else {
 			start := time.Now()
@@ -295,7 +298,11 @@ func (k *Kubernetes) Watch(ctx context.Context, service string, update func([]di
 				}
 			}
 		}
-		if w.answered && failures > 0 {
+		if w.answered && watching {
+			expired = false
+		}
+		// A list that succeeds between watches that fail is no recovery.
+		if w.answered && failures > 0 && !expired {
 			k.cfg.Logger.InfoContext(ctx, "Kubernetes discovery recovered", "service", name, "failures", failures)
 			failures = 0
 		}
@@ -305,7 +312,10 @@ func (k *Kubernetes) Watch(ctx context.Context, service string, update func([]di
 		case errors.Is(err, errGone):
 			k.cfg.Logger.DebugContext(ctx, "Kubernetes resource version expired; listing again", "service", name, "version", w.version)
 			w.version = ""
-			continue
+			if !expired {
+				expired = true
+				continue
+			}
 		case fatal(err):
 			return err
 		case ctx.Err() != nil:
@@ -333,7 +343,8 @@ type watcher struct {
 	version string
 	// slices holds the Service's EndpointSlices by name.
 	slices map[string]endpointSlice
-	// answered reports that the last request got a 2xx response.
+	// answered reports that the last list succeeded, or that the last watch
+	// brought an event or ended normally.
 	answered bool
 	last     []disc.Instance
 	sent     bool
@@ -383,7 +394,6 @@ func (w *watcher) watch(ctx context.Context) error {
 		return err
 	}
 	defer body.Close()
-	w.answered = true
 	dec := json.NewDecoder(body)
 	for {
 		var ev struct {
@@ -392,6 +402,7 @@ func (w *watcher) watch(ctx context.Context) error {
 		}
 		if err := dec.Decode(&ev); err != nil {
 			if errors.Is(err, io.EOF) {
+				w.answered = true
 				return nil
 			}
 			return err
@@ -419,6 +430,7 @@ func (w *watcher) watch(ctx context.Context) error {
 		default:
 			return fmt.Errorf("k8s: unknown watch event type %q", ev.Type)
 		}
+		w.answered = true
 		w.version = cmp.Or(slice.Metadata.ResourceVersion, w.version)
 		if ev.Type != "BOOKMARK" {
 			w.publish()
