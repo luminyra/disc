@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The `Validate` methods of `AnnouncerConfig`, `DNSConfig`, `consul.Config`, `consul.ServiceConfig` and `k8s.Config` return veto errors instead of three copies of a private type. conf reports the same fields; a negative duration now reads "must be at least 0s", and a bad URL says what is accepted. The modules require veto, which uses only the standard library.
+
 ## [0.5.2, consul 0.5.2, k8s 0.2.2] - 2026-12-20
 
 Released as `v0.5.2`, `consul/v0.5.2`, `k8s/v0.2.2`.

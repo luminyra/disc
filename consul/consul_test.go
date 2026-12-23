@@ -394,7 +394,7 @@ func TestConfigValidate(t *testing.T) {
 			for _, e := range err.(interface{ Unwrap() []error }).Unwrap() {
 				fields = append(fields, e.(interface{ Field() string }).Field())
 			}
-			if _, err := New(tt.cfg); err == nil || !strings.HasPrefix(err.Error(), "consul: "+fields[0]+": ") {
+			if _, err := New(tt.cfg); err == nil || !strings.HasPrefix(err.Error(), "consul: "+fields[0]+" must ") {
 				t.Errorf("%+v: New = %v", tt.cfg, err)
 			}
 		}

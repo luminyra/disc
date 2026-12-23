@@ -14,6 +14,7 @@ import (
 	"github.com/luminyra/coll"
 	"github.com/luminyra/fp"
 	"github.com/luminyra/resil"
+	"github.com/luminyra/veto"
 )
 
 // DNSConfig controls discovery via A/AAAA or SRV lookups. Its tags let
@@ -48,22 +49,24 @@ type DNSConfig struct {
 // negative interval, each named by its key, so that conf reports them as
 // fields such as dns.port. A missing Host is left to Watch.
 func (cfg DNSConfig) Validate() error {
-	var errs []error
-	if cfg.Port != "" {
-		if n, err := strconv.ParseUint(cfg.Port, 10, 16); err != nil || n == 0 {
-			errs = append(errs, fieldError{"port", errors.New("must be a number from 1 to 65535")})
-		}
-	}
-	if strings.ContainsFunc(cfg.SRVName, func(r rune) bool {
-		return !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' || r == '-')
-	}) {
-		errs = append(errs, fieldError{"srv_name", errors.New("must contain only letters, digits and hyphens")})
-	}
-	if cfg.Interval < 0 {
-		errs = append(errs, fieldError{"interval", errors.New("must not be negative")})
-	}
-	return errors.Join(errs...)
+	return veto.All(
+		veto.Field("port", cfg.Port, validPort),
+		veto.Field("srv_name", cfg.SRVName, validSRVName),
+		veto.Field("interval", cfg.Interval, veto.Min[time.Duration](0)),
+	)
 }
+
+var (
+	validPort = veto.NewRule("PORT", "must be a number from 1 to 65535", func(s string) bool {
+		n, err := strconv.ParseUint(s, 10, 16)
+		return s == "" || err == nil && n > 0
+	})
+	validSRVName = veto.NewRule("SRV_NAME", "must contain only letters, digits and hyphens", func(s string) bool {
+		return !strings.ContainsFunc(s, func(r rune) bool {
+			return !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' || r == '-')
+		})
+	})
+)
 
 // dnsWarnEvery is how many consecutive failed lookups pass between Warn records.
 const dnsWarnEvery = 10

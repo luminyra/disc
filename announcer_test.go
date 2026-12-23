@@ -7,7 +7,6 @@ import (
 	"os"
 	"slices"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -341,7 +340,7 @@ func TestAnnouncerLateAddress(t *testing.T) {
 	if err := both.Start(t.Context()); err == nil {
 		t.Fatal("accepted two addresses")
 	}
-	if err := (AnnouncerConfig{Timeout: -1}).Validate(); err == nil || err.(interface{ Field() string }).Field() != "timeout" || !strings.Contains(err.Error(), "negative") {
+	if err := (AnnouncerConfig{Timeout: -1}).Validate(); err == nil || err.Error() != "timeout must be at least 0s" {
 		t.Fatal(err)
 	}
 	if err := (AnnouncerConfig{}).Validate(); err != nil {

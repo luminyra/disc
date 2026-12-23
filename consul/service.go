@@ -7,6 +7,7 @@ import (
 	"net"
 
 	"github.com/luminyra/disc"
+	"github.com/luminyra/veto"
 )
 
 // ServiceConfig joins a service to Consul: Join registers the service at
@@ -43,12 +44,17 @@ func (cfg ServiceConfig) Validate() error {
 	if !cfg.Enabled || cfg.Address == "" {
 		return nil
 	}
-	host, port, err := net.SplitHostPort(cfg.Address)
+	return veto.Field("address", cfg.Address, reachable)
+}
+
+// reachable accepts a host:port that names one host.
+func reachable(address string) error {
+	host, port, err := net.SplitHostPort(address)
 	if err != nil || host == "" || port == "" {
-		return fieldError{"address", errors.New("must be host:port")}
+		return veto.Fail("ADDRESS", "must be host:port")
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
-		return fieldError{"address", errors.New("must name a reachable host, not a wildcard")}
+		return veto.Fail("ADDRESS", "must name a reachable host, not a wildcard")
 	}
 	return nil
 }

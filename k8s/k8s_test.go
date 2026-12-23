@@ -221,7 +221,7 @@ func TestNew(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("KUBERNETES_SERVICE_HOST", "bad host")
-	if _, err := New(Config{}); err == nil || !strings.Contains(err.Error(), "invalid API server URL") {
+	if _, err := New(Config{}); err == nil || !strings.Contains(err.Error(), "must be an http or https URL") {
 		t.Fatalf("invalid KUBERNETES_SERVICE_HOST: %v", err)
 	}
 	t.Setenv("KUBERNETES_SERVICE_HOST", "10.96.0.1")

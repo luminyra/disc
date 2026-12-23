@@ -25,6 +25,7 @@ import (
 
 	"github.com/luminyra/disc"
 	"github.com/luminyra/resil"
+	"github.com/luminyra/veto"
 )
 
 // Config controls access to the Kubernetes API server. Its tags let
@@ -77,49 +78,35 @@ type Config struct {
 // key, so that conf reports them as fields such as k8s.host. Zero values
 // mean their defaults. New calls it.
 func (cfg Config) Validate() error {
-	var errs []error
-	if cfg.Host != "" {
-		if _, err := serverURL(cfg.Host); err != nil {
-			errs = append(errs, fieldError{"host", err})
-		}
-	}
-	if !label(cfg.Namespace) {
-		errs = append(errs, fieldError{"namespace", errors.New("must be a lowercase DNS label")})
-	}
-	if !label(cfg.Port) {
-		errs = append(errs, fieldError{"port", errors.New("must be a lowercase DNS label")})
-	}
-	if cfg.WatchTimeout != 0 && cfg.WatchTimeout < time.Second {
-		errs = append(errs, fieldError{"watch_timeout", errors.New("must be at least 1s")})
-	}
-	return errors.Join(errs...)
+	return veto.All(
+		veto.Field("host", cfg.Host, func(host string) error {
+			if host == "" {
+				return nil
+			}
+			_, err := serverURL(host)
+			return err
+		}),
+		veto.Field("namespace", cfg.Namespace, label),
+		veto.Field("port", cfg.Port, label),
+		veto.Field("watch_timeout", cfg.WatchTimeout, validWatchTimeout),
+	)
 }
 
-// label reports whether s is empty or holds only lowercase letters, digits
-// and inner hyphens, at most 63 of them.
-func label(s string) bool {
+var validWatchTimeout = veto.NewRule("WATCH_TIMEOUT", "must be at least 1s", func(d time.Duration) bool { return d == 0 || d >= time.Second })
+
+// label accepts an empty string, or at most 63 lowercase letters, digits and
+// inner hyphens.
+var label = veto.NewRule("DNS_LABEL", "must be a lowercase DNS label", func(s string) bool {
 	return len(s) <= 63 && !strings.HasPrefix(s, "-") && !strings.HasSuffix(s, "-") &&
 		!strings.ContainsFunc(s, func(r rune) bool { return !('a' <= r && r <= 'z' || '0' <= r && r <= '9' || r == '-') })
-}
-
-// fieldError is an error about one setting of Config. conf reports each as
-// a FieldError of its own, with Field set to the key.
-type fieldError struct {
-	field string
-	err   error
-}
-
-func (e fieldError) Error() string { return e.field + ": " + e.err.Error() }
-func (e fieldError) Field() string { return e.field }
-func (e fieldError) Unwrap() error { return e.err }
+})
 
 // serverURL returns addr without a trailing slash after checking that it is
 // an http or https URL without credentials, query or fragment.
 func serverURL(addr string) (string, error) {
 	addr = strings.TrimRight(addr, "/")
-	u, err := url.Parse(addr)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("invalid API server URL")
+	if veto.URL(addr) != nil || strings.ContainsAny(addr, "?#") {
+		return "", veto.Fail("API_SERVER_URL", "must be an http or https URL without credentials, query or fragment")
 	}
 	return addr, nil
 }

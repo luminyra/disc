@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/luminyra/resil"
+	"github.com/luminyra/veto"
 )
 
 // AnnouncerConfig controls registration timeouts and retry delays. Its tags
@@ -44,22 +45,8 @@ type AnnouncerConfig struct {
 // Validate reports a negative timeout, named by its key, so that conf
 // reports it as a field such as announce.timeout.
 func (cfg AnnouncerConfig) Validate() error {
-	if cfg.Timeout < 0 {
-		return fieldError{"timeout", errors.New("must not be negative")}
-	}
-	return nil
+	return veto.Field("timeout", cfg.Timeout, veto.Min[time.Duration](0))
 }
-
-// fieldError is an error about one setting of a configuration. conf reports
-// each as a FieldError of its own, with Field set to the key.
-type fieldError struct {
-	field string
-	err   error
-}
-
-func (e fieldError) Error() string { return e.field + ": " + e.err.Error() }
-func (e fieldError) Field() string { return e.field }
-func (e fieldError) Unwrap() error { return e.err }
 
 // Announcer registers an endpoint while it is ready. Add it last with srv.Serve
 // so withdrawal reaches the registry before the service drains.

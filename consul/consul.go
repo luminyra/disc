@@ -24,6 +24,7 @@ import (
 	"github.com/luminyra/coll"
 	"github.com/luminyra/disc"
 	"github.com/luminyra/resil"
+	"github.com/luminyra/veto"
 )
 
 // Config controls access to the local Consul agent. Its tags let
@@ -72,41 +73,24 @@ type Config struct {
 // each named by its key, so that conf reports them as fields such as
 // consul.addr. Zero durations mean their defaults. New calls it.
 func (cfg Config) Validate() error {
-	var errs []error
-	if _, err := agentURL(cfg.Addr); err != nil {
-		errs = append(errs, fieldError{"addr", err})
-	}
-	if cfg.TTL != 0 && cfg.TTL/3 <= 0 {
-		errs = append(errs, fieldError{"ttl", errors.New("must be at least 3ns")})
-	}
-	if cfg.DeregisterAfter < 0 {
-		errs = append(errs, fieldError{"deregister_after", errors.New("must not be negative")})
-	}
-	if cfg.WaitTime < 0 {
-		errs = append(errs, fieldError{"wait_time", errors.New("must not be negative")})
-	}
-	return errors.Join(errs...)
+	return veto.All(
+		veto.Field("addr", cfg.Addr, func(addr string) error { _, err := agentURL(addr); return err }),
+		veto.Field("ttl", cfg.TTL, validTTL),
+		veto.Field("deregister_after", cfg.DeregisterAfter, veto.Min[time.Duration](0)),
+		veto.Field("wait_time", cfg.WaitTime, veto.Min[time.Duration](0)),
+	)
 }
 
-// fieldError is an error about one setting of Config. conf reports each as
-// a FieldError of its own, with Field set to the key.
-type fieldError struct {
-	field string
-	err   error
-}
-
-func (e fieldError) Error() string { return e.field + ": " + e.err.Error() }
-func (e fieldError) Field() string { return e.field }
-func (e fieldError) Unwrap() error { return e.err }
+// validTTL leaves room to renew the check every third of its lifetime.
+var validTTL = veto.NewRule("TTL", "must be at least 3ns", func(ttl time.Duration) bool { return ttl == 0 || ttl/3 > 0 })
 
 // agentURL returns addr, or the default address when it is empty, without
 // a trailing slash, after checking that it is an http or https URL without
 // credentials, query or fragment.
 func agentURL(addr string) (string, error) {
 	addr = strings.TrimRight(cmp.Or(addr, "http://127.0.0.1:8500"), "/")
-	u, err := url.Parse(addr)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("invalid agent URL")
+	if veto.URL(addr) != nil || strings.ContainsAny(addr, "?#") {
+		return "", veto.Fail("AGENT_URL", "must be an http or https URL without credentials, query or fragment")
 	}
 	return addr, nil
 }
