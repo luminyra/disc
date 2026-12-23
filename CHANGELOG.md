@@ -4,9 +4,16 @@
 
 ### Fixed
 
-- `Dialer.DialContext` gives one instance at most a second, or its share of the time until the deadline, while others remain to be tried. An instance whose machine was gone, and so did not even refuse, used up the whole time: with two instances, every second new connection failed after the timeout although the other instance was healthy. A connection that takes longer than a second to open now moves on to the next instance; the last one still gets all the time left.
 - consul: `Watch` spaces queries that bring no newer index at least a second apart. An agent, or a proxy before it, that answers blocking queries at once, or without `X-Consul-Index`, was queried in a tight loop, about 18,000 times a second in a test. Changes still arrive at once.
 - k8s: `Watch` backs off, up to five seconds, when the version of a new list is reported as expired again, instead of listing in a tight loop, and when the API server opens a watch and then reports an error in it. One expired version still lists again at once. The recovery is logged when a watch has brought an event or ended normally.
+
+## [0.6.0] - 2026-12-23
+
+Released as `v0.6.0`.
+
+### Fixed
+
+- `Dialer.DialContext` gives one instance at most a second, or its share of the time until the deadline, while others remain to be tried. An instance whose machine was gone, and so did not even refuse, used up the whole time: with two instances, every second new connection failed after the timeout although the other instance was healthy. A connection that takes longer than a second to open now moves on to the next instance; the last one still gets all the time left.
 
 ### Changed
 
