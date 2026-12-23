@@ -106,6 +106,9 @@ const (
 	// warnEvery is how many consecutive failed discovery queries pass
 	// between Warn records.
 	warnEvery = 10
+	// minQueryGap is the shortest time between two discovery queries when
+	// the first brought no new index.
+	minQueryGap = time.Second
 )
 
 // Consul is a registrar and discoverer backed by a Consul agent.
@@ -359,7 +362,9 @@ func (r *registration) Deregister(ctx context.Context) error {
 // Watch issues blocking health queries and retains the last good snapshot
 // across transient failures. Each instance's Weight is its passing weight
 // and its Zone comes from the service or node metadata under
-// Config.ZoneMeta. A regressing Consul index starts a fresh query.
+// Config.ZoneMeta. A regressing Consul index starts a fresh query. Consul may
+// answer a blocking query early with an unchanged index, so queries that bring
+// no newer one start at least a second apart.
 func (c *Consul) Watch(ctx context.Context, name string, update func([]disc.Instance)) error {
 	if name == "" {
 		return errors.New("consul: service name is required")
@@ -375,6 +380,7 @@ func (c *Consul) Watch(ctx context.Context, name string, update func([]disc.Inst
 			q.Set("dc", c.cfg.Datacenter)
 		}
 		var entries []healthEntry
+		sent := time.Now()
 		// A half-open connection must not stall discovery past the wait.
 		queryCtx, cancel := context.WithTimeout(ctx, queryTimeout(c.cfg.WaitTime))
 		h, err := c.request(queryCtx, http.MethodGet, "/v1/health/service/"+url.PathEscape(name)+"?"+q.Encode(), nil, &entries)
@@ -400,6 +406,7 @@ func (c *Consul) Watch(ctx context.Context, name string, update func([]disc.Inst
 		}
 		attempt = 1
 		next, _ := strconv.ParseUint(h.Get("X-Consul-Index"), 10, 64)
+		advanced := next > index
 		if next < index {
 			index = 0
 		} else {
@@ -423,6 +430,9 @@ func (c *Consul) Watch(ctx context.Context, name string, update func([]disc.Inst
 			}
 			first = false
 			update(items)
+		}
+		if !advanced {
+			resil.Sleep(ctx, minQueryGap-time.Since(sent))
 		}
 	}
 	return ctx.Err()

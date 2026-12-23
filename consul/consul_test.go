@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -99,10 +100,14 @@ func TestConsulTTL(t *testing.T) {
 }
 
 func TestWatch(t *testing.T) {
+	synctest.Test(t, testWatch)
+}
+
+func testWatch(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := int(calls.Add(1))
 		if n > 5 {
 			t.Error("unexpected query")
@@ -125,8 +130,7 @@ func TestWatch(t *testing.T) {
 		w.Header().Set("X-Consul-Index", []string{"12", "", "8", "0"}[n-1])
 		fmt.Fprint(w, `[{"Node":{"Meta":{"zone":"east"}},"Service":{"ID":"two","Address":"node","Port":80,"Weights":{"Passing":5,"Warning":1}}},{"Node":{"Address":"::1","Meta":{"zone":"east"}},"Service":{"ID":"one","Port":90,"Meta":{"zone":"west"}}}]`)
 	}))
-	defer srv.Close()
-	c, err := New(Config{Addr: srv.URL, Datacenter: "west"})
+	c, err := New(Config{Addr: srv.URL, Client: srv.Client(), Datacenter: "west"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,6 +178,50 @@ func TestWatchTransientBackoff(t *testing.T) {
 			t.Fatal(err, calls)
 		}
 	})
+}
+
+// An agent, or a proxy before it, may answer a blocking query at once with
+// nothing new. Such answers are spaced a second apart; an index that moves
+// is followed at once.
+func TestWatchEarlyAnswers(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		index func(n int) string
+		want  []time.Duration
+	}{
+		{"same index", func(int) string { return "7" }, []time.Duration{0, 0, time.Second, 2 * time.Second, 3 * time.Second}},
+		{"no index", func(int) string { return "" }, []time.Duration{0, time.Second, 2 * time.Second, 3 * time.Second, 4 * time.Second}},
+		{"moving index", strconv.Itoa, []time.Duration{0, 0, 0, 0, 0}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				start := time.Now()
+				var calls, updates []time.Duration
+				c, _ := New(Config{Client: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+					calls = append(calls, time.Since(start))
+					if len(calls) == len(tt.want) {
+						cancel()
+					}
+					w := httptest.NewRecorder()
+					if index := tt.index(len(calls)); index != "" {
+						w.Header().Set("X-Consul-Index", index)
+					}
+					fmt.Fprintf(w, `[{"Service":{"ID":"i%d","Address":"node","Port":80}}]`, len(calls))
+					return w.Result(), nil
+				})}})
+				err := c.Watch(ctx, "orders", func([]disc.Instance) { updates = append(updates, time.Since(start)) })
+				if err != context.Canceled || !slices.Equal(calls, tt.want) {
+					t.Fatal(err, calls)
+				}
+				// The wait comes after the update, which is never late.
+				if !slices.Equal(updates, calls[:len(updates)]) {
+					t.Fatal(updates)
+				}
+			})
+		})
+	}
 }
 
 func TestInvalidInputs(t *testing.T) {
