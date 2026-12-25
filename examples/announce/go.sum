@@ -10,5 +10,5 @@ github.com/luminyra/fp v0.3.0 h1:1pTdDi2gYOiZmXLiSzztl6QW+Ug6bxKJWpCMPjlMT+E=
 github.com/luminyra/fp v0.3.0/go.mod h1:PGgq34zIDXOg9MEN59SwlUvdlk0i7164DnqtDK+xYXA=
 github.com/luminyra/resil v0.7.0 h1:FMscUsUGIDhFwk3cHHsN+Z4MqoHoyUdtywe5AvjoCuA=
 github.com/luminyra/resil v0.7.0/go.mod h1:0JlNAMbJQyWT336ztIHVWZEbTuw2xg3CrpSmYzCP8AQ=
-github.com/luminyra/srv v0.8.1 h1:0ify6W3qraO5O7GIdGj5ZgBzKgrjSWD9F84G96nKhuo=
-github.com/luminyra/srv v0.8.1/go.mod h1:HHrJnq5hcnj2AhuxACHZCiIYgpbhtfFy7aD4nWlsBcU=
+github.com/luminyra/srv v0.10.0 h1:sPzqSGsZ1oVS9WpJcPFLjzhLiH6HSiooZvs0yGlOJXQ=
+github.com/luminyra/srv v0.10.0/go.mod h1:HHrJnq5hcnj2AhuxACHZCiIYgpbhtfFy7aD4nWlsBcU=
