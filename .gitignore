@@ -5,6 +5,9 @@
 coverage.*
 bench.txt
 
+# The example, built in its directory
+/examples/announce/announce
+
 # Local Go workspaces
 go.work
 go.work.sum
