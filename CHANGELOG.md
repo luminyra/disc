@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.6.1, consul 0.6.1, k8s 0.2.4] - 2026-12-29
+
+Released as `v0.6.1`, `consul/v0.6.1`, `k8s/v0.2.4`.
+
+### Dependencies
+
+- [`disc`](https://github.com/luminyra/disc/compare/v0.6.0...v0.6.1) updates its Go module dependencies, including `resil v0.8.1`, `veto v0.4.1`.
+- [`consul`](https://github.com/luminyra/disc/compare/consul/v0.6.0...consul/v0.6.1) updates its Go module dependencies, including `resil v0.8.1`, `veto v0.4.1`.
+- [`k8s`](https://github.com/luminyra/disc/compare/k8s/v0.2.3...k8s/v0.2.4) updates its Go module dependencies, including `resil v0.8.1`, `veto v0.4.1`.
+
 ## [consul 0.6.0, k8s 0.2.3] - 2026-12-23
 
 Released as `consul/v0.6.0`, `k8s/v0.2.3`.
